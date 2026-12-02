@@ -107,25 +107,24 @@
     ],
     lower: [
       'Seated Machine Leg Press',
-      'DB / Barbell Romanian Deadlifts',
+      'DB Romanian Deadlifts',
       'DB Goblet Squats',
-      'Seated Leg Extension',
-      "Captain's Chair Knee Raises (Pelvic Curl)",
+      'DB Reverse Lunges (Per Leg)',
       'RKC Floor Plank (Seconds)'
     ],
     full: [
       'Incline DB Press (30° Bench)',
       'Wide-Grip Lat Pulldown (High Pulley)',
       'Seated Machine Leg Press',
-      'DB / Barbell Romanian Deadlifts',
+      'DB Romanian Deadlifts',
       'Standing DB Lateral Raises',
-      'Decline Bench Crunches (Foot Rollers)'
+      'RKC Floor Plank (Seconds)'
     ]
   };
 
   // --- GLOBAL STATE ---
   let state = {
-    version: 2.3,
+    version: 2.4,
     settings: {
       geminiApiKey: '',
       geminiModel: 'gemini-2.5-flash',
@@ -227,7 +226,7 @@
           );
 
           if (currentVersion < 2.2 || hasOldPresets) {
-            console.log('[TAHITI] Upgrading to v2.2 schema (Elina gym hardware & zero-curd presets)...');
+            console.log('[TAHITI] Upgrading presets schema...');
             // Preserve user-added custom presets (IDs that don't match old default IDs p-1..p-7)
             const oldDefaultIds = new Set(['p-1', 'p-2', 'p-3', 'p-4', 'p-5', 'p-6', 'p-7']);
             const customPresets = Array.isArray(presets) 
@@ -235,7 +234,53 @@
               : [];
             
             presets = [...JSON.parse(JSON.stringify(DEFAULT_PRESETS)), ...customPresets];
-            exercises = JSON.parse(JSON.stringify(DEFAULT_EXERCISES));
+          }
+
+          // Detect legacy gym splits (Seated Leg Extension, Captain's Chair, Barbell RDL, or Crunches in full split)
+          const hasOldGymHardware = exercises && (
+            (Array.isArray(exercises.lower) && (
+              exercises.lower.includes('Seated Leg Extension') ||
+              exercises.lower.includes("Captain's Chair Knee Raises (Pelvic Curl)") ||
+              exercises.lower.includes('DB / Barbell Romanian Deadlifts')
+            )) ||
+            (Array.isArray(exercises.full) && (
+              exercises.full.includes('DB / Barbell Romanian Deadlifts') ||
+              exercises.full.includes('Decline Bench Crunches (Foot Rollers)')
+            ))
+          );
+
+          if (currentVersion < 2.4 || hasOldGymHardware) {
+            console.log('[TAHITI] Upgrading to v2.4 schema (Elina Society gym hardware splits)...');
+            const prevDefaultSet = new Set([
+              'Incline DB Press (30° Bench)',
+              'Wide-Grip Lat Pulldown (High Pulley)',
+              'Seated Chest Press (Vertical Neutral Grip)',
+              'Standing DB Shoulder Press',
+              'Standing DB Lateral Raises',
+              'DB Bicep Curls',
+              'Overhead DB Tricep Extension',
+              'Decline Bench Crunches (Foot Rollers)',
+              'Seated Machine Leg Press',
+              'DB / Barbell Romanian Deadlifts',
+              'DB Goblet Squats',
+              'Seated Leg Extension',
+              "Captain's Chair Knee Raises (Pelvic Curl)",
+              'RKC Floor Plank (Seconds)'
+            ]);
+
+            const updatedExercises = JSON.parse(JSON.stringify(DEFAULT_EXERCISES));
+            if (exercises && typeof exercises === 'object') {
+              ['upper', 'lower', 'full'].forEach((splitKey) => {
+                if (Array.isArray(exercises[splitKey])) {
+                  exercises[splitKey].forEach((ex) => {
+                    if (!prevDefaultSet.has(ex) && !updatedExercises[splitKey].includes(ex)) {
+                      updatedExercises[splitKey].push(ex);
+                    }
+                  });
+                }
+              });
+            }
+            exercises = updatedExercises;
           }
 
           // Merge settings
@@ -246,9 +291,12 @@
             presets: presets && presets.length > 0 ? presets : JSON.parse(JSON.stringify(DEFAULT_PRESETS)),
             exercises: exercises || JSON.parse(JSON.stringify(DEFAULT_EXERCISES))
           };
-          state.version = 2.2;
+          state.version = 2.4;
           state.days = parsed.days || {};
-          console.log('[TAHITI] State loaded successfully from localStorage (v2.2)');
+          if (currentVersion < 2.4 || hasOldGymHardware || hasOldPresets) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          }
+          console.log('[TAHITI] State loaded successfully from localStorage (v2.4)');
         }
       } else {
         // Try migrating from legacy prototype state if present
@@ -860,6 +908,36 @@
     }
   }
 
+  function getExerciseMeta(exName) {
+    const lower = (exName || '').toLowerCase();
+    const isTimed = lower.includes('plank') || lower.includes('(seconds)') || lower.includes('sec');
+    const isBodyweight = isTimed || lower.includes('crunch') || lower.includes('knee raise') || lower.includes('pelvic curl');
+    return {
+      isTimed,
+      isBodyweight,
+      hasWeight: !isBodyweight,
+      repLabel: isTimed ? 'Seconds / Set' : 'Reps / Set',
+      repPlaceholder: isTimed ? 'sec' : 'reps',
+      repUnit: isTimed ? 's' : ' reps'
+    };
+  }
+
+  function formatExerciseVolumeText(exData, meta) {
+    const wVal = Number(exData.weight || 0);
+    const rVal = Number(exData.reps || 0);
+    const sVal = Number(exData.sets || 3);
+    if (meta.hasWeight || wVal > 0) {
+      const vol = (wVal > 0 && rVal > 0 && sVal > 0) ? (wVal * rVal * sVal) : 0;
+      return `Vol: <span class="ex-vol-val text-cyan-300 font-semibold">${vol.toLocaleString()} kg</span>`;
+    }
+    if (meta.isTimed) {
+      const totalSec = (rVal > 0 && sVal > 0) ? (rVal * sVal) : 0;
+      return `Hold: <span class="ex-vol-val text-cyan-300 font-semibold">${totalSec}s</span>`;
+    }
+    const totalReps = (rVal > 0 && sVal > 0) ? (rVal * sVal) : 0;
+    return `Total: <span class="ex-vol-val text-cyan-300 font-semibold">${totalReps} reps</span>`;
+  }
+
   // 5. Tab 3: 10:15 AM Gym Logger (Progressive Overload & Planned vs Completed)
   function renderTabGym() {
     const day = ensureDay(activeDate);
@@ -895,17 +973,20 @@
 
     // --- RENDER PLANNED EXERCISES ---
     plannedList.forEach((exName) => {
+      const meta = getExerciseMeta(exName);
       const topSetInfo = getHistoricalTopSet(exName, activeDate);
 
-      // Normalize exercise data to 3-box format: { weight, reps, sets }
+      // Normalize exercise data to { weight, reps, sets }
       if (!day.workouts.exercises[exName] || Array.isArray(day.workouts.exercises[exName])) {
         const legacyArr = Array.isArray(day.workouts.exercises[exName]) ? day.workouts.exercises[exName] : [];
         const first = legacyArr[0] || {};
         day.workouts.exercises[exName] = {
-          weight: first.weight !== undefined ? first.weight : '',
+          weight: meta.hasWeight ? (first.weight !== undefined ? first.weight : '') : 0,
           reps: first.reps !== undefined ? first.reps : '',
           sets: legacyArr.length > 0 ? legacyArr.length : 3
         };
+      } else if (!meta.hasWeight && (day.workouts.exercises[exName].weight === '' || day.workouts.exercises[exName].weight === undefined)) {
+        day.workouts.exercises[exName].weight = 0;
       }
 
       const exData = day.workouts.exercises[exName];
@@ -918,14 +999,58 @@
       const card = document.createElement('div');
       card.className = 'bg-slate-900/80 border border-slate-800 rounded-xl p-3.5 space-y-2.5';
 
-      const topSetBadge = topSetInfo
-        ? `<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-500/30 flex items-center space-x-1">
-             <i data-lucide="zap" class="w-3 h-3 text-cyan-400"></i>
-             <span>Last: <strong>${topSetInfo.weight}kg &times; ${topSetInfo.reps} reps (${topSetInfo.sets} sets)</strong></span>
-           </span>`
-        : `<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-950 text-slate-500 border border-slate-800">
+      let topSetBadge = `<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-950 text-slate-500 border border-slate-800">
              Baseline / New
            </span>`;
+
+      if (topSetInfo) {
+        const lastSummary = topSetInfo.weight > 0
+          ? `${topSetInfo.weight}kg &times; ${topSetInfo.reps}${meta.repUnit} (${topSetInfo.sets} sets)`
+          : `${topSetInfo.reps}${meta.repUnit} &times; ${topSetInfo.sets} sets`;
+
+        topSetBadge = `<div class="flex items-center space-x-1.5">
+             <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-500/30 flex items-center space-x-1">
+               <i data-lucide="zap" class="w-3 h-3 text-cyan-400"></i>
+               <span>Last: <strong>${lastSummary}</strong></span>
+             </span>
+             <button type="button" class="fill-last-btn p-1 rounded bg-cyan-950/90 hover:bg-cyan-500 text-cyan-300 hover:text-slate-950 border border-cyan-500/40 transition active:scale-95" title="Fill inputs with last workout (does not submit)">
+               <i data-lucide="arrow-down-to-line" class="w-3 h-3"></i>
+             </button>
+           </div>`;
+      }
+
+      const inputsRowHtml = meta.hasWeight
+        ? `<!-- 3-Box Single-Line Input Row: Weight | Reps | Sets -->
+           <div class="grid grid-cols-3 gap-2 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
+             <div>
+               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Weight (kg)</label>
+               <input type="number" step="0.5" class="ex-weight-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
+                 placeholder="kg" value="${exData.weight !== '' ? exData.weight : ''}">
+             </div>
+             <div>
+               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">${meta.repLabel}</label>
+               <input type="number" step="1" class="ex-reps-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
+                 placeholder="${meta.repPlaceholder}" value="${exData.reps !== '' ? exData.reps : ''}">
+             </div>
+             <div>
+               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Total Sets</label>
+               <input type="number" step="1" min="1" class="ex-sets-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
+                 placeholder="3" value="${exData.sets !== '' ? exData.sets : 3}">
+             </div>
+           </div>`
+        : `<!-- 2-Box Bodyweight Input Row: Reps/Seconds | Sets -->
+           <div class="grid grid-cols-2 gap-2 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
+             <div>
+               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">${meta.repLabel}</label>
+               <input type="number" step="1" class="ex-reps-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
+                 placeholder="${meta.repPlaceholder}" value="${exData.reps !== '' ? exData.reps : ''}">
+             </div>
+             <div>
+               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Total Sets</label>
+               <input type="number" step="1" min="1" class="ex-sets-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
+                 placeholder="3" value="${exData.sets !== '' ? exData.sets : 3}">
+             </div>
+           </div>`;
 
       card.innerHTML = `
         <div class="flex items-center justify-between">
@@ -933,8 +1058,8 @@
             <span class="w-1.5 h-3.5 bg-cyan-400 rounded-full"></span>
             <h3 class="text-xs font-bold font-mono text-slate-100">${escapeHtml(exName)}</h3>
           </div>
-          <div class="text-[10px] font-mono text-slate-400">
-            Vol: <span class="text-cyan-300 font-semibold">${exVolume.toLocaleString()} kg</span>
+          <div class="ex-vol-container text-[10px] font-mono text-slate-400">
+            ${formatExerciseVolumeText(exData, meta)}
           </div>
         </div>
 
@@ -942,24 +1067,7 @@
           ${topSetBadge}
         </div>
 
-        <!-- 3-Box Single-Line Input Row: Weight | Reps | Sets -->
-        <div class="grid grid-cols-3 gap-2 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
-          <div>
-            <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Weight (kg)</label>
-            <input type="number" step="0.5" class="ex-weight-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
-              placeholder="kg" value="${exData.weight !== '' ? exData.weight : ''}">
-          </div>
-          <div>
-            <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Reps / Set</label>
-            <input type="number" step="1" class="ex-reps-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
-              placeholder="reps" value="${exData.reps !== '' ? exData.reps : ''}">
-          </div>
-          <div>
-            <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Total Sets</label>
-            <input type="number" step="1" min="1" class="ex-sets-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
-              placeholder="3" value="${exData.sets !== '' ? exData.sets : 3}">
-          </div>
-        </div>
+        ${inputsRowHtml}
 
         <!-- Finish Exercise Action Button -->
         <button type="button" class="finish-movement-btn w-full mt-1 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 font-mono font-semibold text-xs uppercase flex items-center justify-center space-x-1.5 transition active:scale-95 shadow-glow-emerald" data-ex="${escapeHtml(exName)}">
@@ -971,24 +1079,57 @@
       const weightInput = card.querySelector('.ex-weight-input');
       const repsInput = card.querySelector('.ex-reps-input');
       const setsInput = card.querySelector('.ex-sets-input');
+      const volContainer = card.querySelector('.ex-vol-container');
+      const fillLastBtn = card.querySelector('.fill-last-btn');
 
-      weightInput.addEventListener('input', (e) => {
-        exData.weight = e.target.value;
-        saveState();
-        updateTonnageBadge();
-      });
+      const updateCardMetric = () => {
+        if (volContainer) {
+          volContainer.innerHTML = formatExerciseVolumeText(exData, meta);
+        }
+      };
+
+      if (weightInput) {
+        weightInput.addEventListener('input', (e) => {
+          exData.weight = e.target.value;
+          updateCardMetric();
+          saveState();
+          updateTonnageBadge();
+        });
+      }
 
       repsInput.addEventListener('input', (e) => {
         exData.reps = e.target.value;
+        updateCardMetric();
         saveState();
         updateTonnageBadge();
       });
 
       setsInput.addEventListener('input', (e) => {
         exData.sets = Number(e.target.value || 3);
+        updateCardMetric();
         saveState();
         updateTonnageBadge();
       });
+
+      if (fillLastBtn && topSetInfo) {
+        fillLastBtn.addEventListener('click', () => {
+          if (weightInput) {
+            weightInput.value = topSetInfo.weight;
+            exData.weight = topSetInfo.weight;
+          } else {
+            exData.weight = 0;
+          }
+          repsInput.value = topSetInfo.reps;
+          exData.reps = topSetInfo.reps;
+          setsInput.value = topSetInfo.sets;
+          exData.sets = topSetInfo.sets;
+
+          updateCardMetric();
+          saveState();
+          updateTonnageBadge();
+          showToast(`Prefilled: ${exName}`, 'arrow-down-to-line');
+        });
+      }
 
       card.querySelector('.finish-movement-btn').addEventListener('click', () => {
         finishExercise(exName);
@@ -999,6 +1140,7 @@
 
     // --- RENDER COMPLETED EXERCISES ---
     completedList.forEach((exName) => {
+      const meta = getExerciseMeta(exName);
       const exData = day.workouts.exercises[exName] || { weight: '', reps: '', sets: 3 };
       let w = 0;
       let r = 0;
@@ -1018,6 +1160,14 @@
       const exVolume = (w > 0 && r > 0 && s > 0) ? (w * r * s) : 0;
       totalTonnage += exVolume;
 
+      const summaryText = w > 0
+        ? `${w}kg &times; ${r}${meta.repUnit} (${s} sets)`
+        : (r > 0 ? `${r}${meta.repUnit} &times; ${s} sets` : 'Completed');
+
+      const rightStatText = (meta.hasWeight || w > 0)
+        ? `${exVolume.toLocaleString()} kg Vol`
+        : (meta.isTimed ? `${r * s}s Hold` : `${r * s} Reps`);
+
       const card = document.createElement('div');
       card.className = 'bg-gradient-to-r from-slate-900/90 via-slate-900 to-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 space-y-2';
 
@@ -1033,8 +1183,8 @@
           </button>
         </div>
         <div class="flex items-center justify-between text-[11px] font-mono border-t border-slate-800/80 pt-1.5">
-          <span class="text-emerald-300 font-bold">${w > 0 ? `${w}kg &times; ${r} reps (${s} sets)` : 'Completed'}</span>
-          <span class="text-cyan-300 font-semibold">${exVolume.toLocaleString()} kg Vol</span>
+          <span class="text-emerald-300 font-bold">${summaryText}</span>
+          <span class="text-cyan-300 font-semibold">${rightStatText}</span>
         </div>
       `;
 
@@ -1118,47 +1268,67 @@
     renderTopHUD();
   }
 
-  // Query historical top set across all sessions
+  // Query most recent prior session (or fallback across history) for progressive overload
   function getHistoricalTopSet(exerciseName, excludeDate) {
-    let topWeight = -1;
-    let topReps = -1;
-    let topSets = -1;
-    let topDate = null;
+    const candidateNames = [exerciseName];
+    if (exerciseName === 'DB Romanian Deadlifts') {
+      candidateNames.push('DB / Barbell Romanian Deadlifts');
+    }
 
-    const dates = Object.keys(state.days).sort();
-    for (const d of dates) {
-      if (d === excludeDate) continue;
+    const dates = Object.keys(state.days)
+      .filter((d) => d !== excludeDate)
+      .sort((a, b) => b.localeCompare(a));
+
+    const priorDates = dates.filter((d) => d < excludeDate);
+    const searchOrder = priorDates.length > 0 ? priorDates : dates;
+
+    for (const d of searchOrder) {
       const dayData = state.days[d];
-      if (dayData?.workouts?.exercises && dayData.workouts.exercises[exerciseName]) {
-        const exData = dayData.workouts.exercises[exerciseName];
-        if (Array.isArray(exData)) {
-          exData.forEach((s) => {
-            const w = Number(s.weight || 0);
-            const r = Number(s.reps || 0);
-            if (w > topWeight || (w === topWeight && r > topReps)) {
-              topWeight = w;
-              topReps = r;
-              topSets = exData.length;
-              topDate = d;
+      const exercisesMap = dayData?.workouts?.exercises;
+      if (!exercisesMap) continue;
+
+      let exData = null;
+      for (const name of candidateNames) {
+        if (exercisesMap[name]) {
+          exData = exercisesMap[name];
+          break;
+        }
+      }
+      if (!exData) continue;
+
+      if (Array.isArray(exData)) {
+        let bestW = -1;
+        let bestR = 0;
+        let validSets = 0;
+        exData.forEach((s) => {
+          const w = Number(s.weight || 0);
+          const r = Number(s.reps || 0);
+          if (r > 0) {
+            validSets++;
+            if (w > bestW || (w === bestW && r > bestR)) {
+              bestW = w;
+              bestR = r;
             }
-          });
-        } else if (typeof exData === 'object' && exData !== null) {
-          const w = Number(exData.weight || 0);
-          const r = Number(exData.reps || 0);
-          const s = Number(exData.sets || 3);
-          if (w > topWeight || (w === topWeight && r > topReps)) {
-            topWeight = w;
-            topReps = r;
-            topSets = s;
-            topDate = d;
           }
+        });
+        if (bestR > 0) {
+          return {
+            weight: bestW >= 0 ? bestW : 0,
+            reps: bestR,
+            sets: validSets || exData.length || 3,
+            date: d
+          };
+        }
+      } else if (typeof exData === 'object' && exData !== null) {
+        const w = Number(exData.weight || 0);
+        const r = Number(exData.reps || 0);
+        const s = Number(exData.sets || 3);
+        if (r > 0) {
+          return { weight: w, reps: r, sets: s, date: d };
         }
       }
     }
 
-    if (topWeight > 0) {
-      return { weight: topWeight, reps: topReps, sets: topSets, date: topDate };
-    }
     return null;
   }
 
@@ -1261,24 +1431,37 @@
 
       // Workouts
       let dayTonnage = 0;
+      let loggedExercisesCount = 0;
       const exTops = [];
       const exMap = workouts.exercises || {};
       for (const ex in exMap) {
-        if (Array.isArray(exMap[ex])) {
+        const val = exMap[ex];
+        const meta = getExerciseMeta(ex);
+        if (Array.isArray(val)) {
           let topW = 0, topR = 0;
-          exMap[ex].forEach((s) => {
+          val.forEach((s) => {
             const w = Number(s.weight || 0);
             const r = Number(s.reps || 0);
             dayTonnage += (w * r);
-            if (w > topW) { topW = w; topR = r; }
+            if (w > topW || (w === topW && r > topR)) { topW = w; topR = r; }
           });
-          if (topW > 0) {
-            exTops.push(`${ex}: ${topW}kgx${topR}`);
+          if (topR > 0) {
+            loggedExercisesCount++;
+            exTops.push(topW > 0 ? `${ex}: ${topW}kgx${topR}` : `${ex}: ${topR}${meta.repUnit}`);
+          }
+        } else if (typeof val === 'object' && val !== null) {
+          const w = Number(val.weight || 0);
+          const r = Number(val.reps || 0);
+          const s = Number(val.sets || 3);
+          if (r > 0) {
+            loggedExercisesCount++;
+            dayTonnage += (w * r * s);
+            exTops.push(w > 0 ? `${ex}: ${w}kgx${r}x${s}` : `${ex}: ${r}${meta.repUnit}x${s}`);
           }
         }
       }
       totalWeekTonnage += dayTonnage;
-      if (dayTonnage > 0) {
+      if (dayTonnage > 0 || loggedExercisesCount > 0) {
         workoutSummaries.push(`- **${dStr} (${workouts.activeSplit || 'Gym'})**: ${dayTonnage.toLocaleString()} kg | Top Lifts: ${exTops.slice(0, 3).join(', ')}`);
       }
 
@@ -1565,6 +1748,52 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
 
   // --- GOOGLE APPS SCRIPT WEBHOOK SYNC ---
 
+  function normalizeCloudExerciseEntry(cVal) {
+    if (Array.isArray(cVal)) {
+      return {
+        weight: cVal[0]?.weight !== undefined ? cVal[0].weight : '',
+        reps: cVal[0]?.reps !== undefined ? cVal[0].reps : '',
+        sets: cVal.length || 3
+      };
+    }
+    return cVal;
+  }
+
+  function normalizeDayForSync(dayObj) {
+    const cloned = JSON.parse(JSON.stringify(dayObj));
+    if (cloned.workouts && cloned.workouts.exercises) {
+      const finishedSet = new Set(cloned.workouts.finishedExercises || []);
+      const filteredExercises = {};
+      for (const exName in cloned.workouts.exercises) {
+        const item = cloned.workouts.exercises[exName];
+        if (Array.isArray(item)) {
+          const validSets = item.filter((s) => Number(s.reps || 0) > 0 || Number(s.weight || 0) > 0);
+          if (validSets.length > 0) {
+            filteredExercises[exName] = validSets;
+          }
+        } else if (typeof item === 'object' && item !== null) {
+          const w = Number(item.weight || 0);
+          const r = Number(item.reps || 0);
+          if (r > 0 || w > 0 || finishedSet.has(exName)) {
+            const setsArr = [];
+            const sCount = Number(item.sets || 3);
+            for (let s = 1; s <= sCount; s++) {
+              setsArr.push({
+                set: s,
+                weight: w,
+                reps: r,
+                completed: finishedSet.has(exName) || r > 0
+              });
+            }
+            filteredExercises[exName] = setsArr;
+          }
+        }
+      }
+      cloned.workouts.exercises = filteredExercises;
+    }
+    return cloned;
+  }
+
   async function pullFromGoogleSheets(silent = false) {
     const webhookUrl = state.settings.gasWebhookUrl;
     if (!webhookUrl) {
@@ -1596,6 +1825,19 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       if (res.status === 'success' && res.days && typeof res.days === 'object') {
         for (const [d, cloudDay] of Object.entries(res.days)) {
           if (!state.days[d]) {
+            if (cloudDay.workouts && cloudDay.workouts.exercises) {
+              cloudDay.workouts.finishedExercises = cloudDay.workouts.finishedExercises || [];
+              for (const exName in cloudDay.workouts.exercises) {
+                const cVal = cloudDay.workouts.exercises[exName];
+                cloudDay.workouts.exercises[exName] = normalizeCloudExerciseEntry(cVal);
+                const hasCompleted = Array.isArray(cVal)
+                  ? cVal.some((s) => s.completed !== false && Number(s.reps || 0) > 0)
+                  : Number(cVal?.reps || 0) > 0;
+                if (hasCompleted && !cloudDay.workouts.finishedExercises.includes(exName)) {
+                  cloudDay.workouts.finishedExercises.push(exName);
+                }
+              }
+            }
             state.days[d] = cloudDay;
           } else {
             const localDay = state.days[d];
@@ -1618,27 +1860,47 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
                 }
               });
             }
-            if (cloudDay.workouts && cloudDay.workouts.splits) {
+            if (cloudDay.workouts) {
               localDay.workouts = localDay.workouts || { activeSplit: 'upper', exercises: {}, finishedExercises: [] };
               localDay.workouts.exercises = localDay.workouts.exercises || {};
               localDay.workouts.finishedExercises = localDay.workouts.finishedExercises || [];
-              for (const sKey in cloudDay.workouts.splits) {
-                const cloudExMap = cloudDay.workouts.splits[sKey];
-                for (const exName in cloudExMap) {
-                  if (!localDay.workouts.exercises[exName]) {
-                    const cVal = cloudExMap[exName];
-                    if (Array.isArray(cVal)) {
-                      localDay.workouts.exercises[exName] = {
-                        weight: cVal[0]?.weight || '',
-                        reps: cVal[0]?.reps || '',
-                        sets: cVal.length || 3
-                      };
-                    } else {
-                      localDay.workouts.exercises[exName] = cVal;
-                    }
+
+              const hasLocalLoggedEx = Object.values(localDay.workouts.exercises).some((v) =>
+                Array.isArray(v) ? v.some((s) => Number(s.reps || 0) > 0) : Number(v?.reps || 0) > 0
+              );
+              if (!hasLocalLoggedEx && cloudDay.workouts.activeSplit) {
+                localDay.workouts.activeSplit = cloudDay.workouts.activeSplit;
+              }
+
+              if (cloudDay.workouts.exercises) {
+                for (const exName in cloudDay.workouts.exercises) {
+                  const cVal = cloudDay.workouts.exercises[exName];
+                  const localEx = localDay.workouts.exercises[exName];
+                  const hasLocalData = localEx && (Array.isArray(localEx) ? localEx.length > 0 : Number(localEx.reps || 0) > 0);
+                  if (!hasLocalData) {
+                    localDay.workouts.exercises[exName] = normalizeCloudExerciseEntry(cVal);
                   }
-                  if (!localDay.workouts.finishedExercises.includes(exName)) {
+                  const hasCompleted = Array.isArray(cVal)
+                    ? cVal.some((s) => s.completed !== false && Number(s.reps || 0) > 0)
+                    : Number(cVal?.reps || 0) > 0;
+                  if (hasCompleted && !localDay.workouts.finishedExercises.includes(exName)) {
                     localDay.workouts.finishedExercises.push(exName);
+                  }
+                }
+              }
+
+              if (cloudDay.workouts.splits) {
+                for (const sKey in cloudDay.workouts.splits) {
+                  const cloudExMap = cloudDay.workouts.splits[sKey];
+                  for (const exName in cloudExMap) {
+                    const localEx = localDay.workouts.exercises[exName];
+                    const hasLocalData = localEx && (Array.isArray(localEx) ? localEx.length > 0 : Number(localEx.reps || 0) > 0);
+                    if (!hasLocalData) {
+                      localDay.workouts.exercises[exName] = normalizeCloudExerciseEntry(cloudExMap[exName]);
+                    }
+                    if (!localDay.workouts.finishedExercises.includes(exName)) {
+                      localDay.workouts.finishedExercises.push(exName);
+                    }
                   }
                 }
               }
@@ -1677,30 +1939,17 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
 
     setSyncLoading(true, 'SYNCING');
 
-    // Build payload mapping single-line 3-box format to set arrays for backend compatibility
-    const currentDayData = JSON.parse(JSON.stringify(ensureDay(activeDate)));
-    if (currentDayData.workouts && currentDayData.workouts.exercises) {
-      for (const exName in currentDayData.workouts.exercises) {
-        const item = currentDayData.workouts.exercises[exName];
-        if (typeof item === 'object' && !Array.isArray(item)) {
-          const setsArr = [];
-          const sCount = Number(item.sets || 3);
-          for (let s = 1; s <= sCount; s++) {
-            setsArr.push({
-              set: s,
-              weight: item.weight || '',
-              reps: item.reps || '',
-              completed: true
-            });
-          }
-          currentDayData.workouts.exercises[exName] = setsArr;
-        }
+    let payload;
+    if (syncBulk) {
+      const normalizedDays = {};
+      for (const dKey in state.days) {
+        normalizedDays[dKey] = normalizeDayForSync(state.days[dKey]);
       }
+      payload = { action: 'syncBulk', days: normalizedDays };
+    } else {
+      const currentDayData = normalizeDayForSync(ensureDay(activeDate));
+      payload = { action: 'syncDay', date: activeDate, dayData: currentDayData };
     }
-
-    const payload = syncBulk
-      ? { action: 'syncBulk', days: state.days }
-      : { action: 'syncDay', date: activeDate, dayData: currentDayData };
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000);
@@ -2283,7 +2532,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       if (confirmed) {
         localStorage.removeItem(STORAGE_KEY);
         state = {
-          version: 2,
+          version: 2.4,
           settings: {
             geminiApiKey: '',
             geminiModel: 'gemini-2.5-flash',
@@ -2343,7 +2592,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       pullFromGoogleSheets(true);
     }
 
-    console.log('[TAHITI] Project TAHITI v2.3 Initialized.');
+    console.log('[TAHITI] Project TAHITI v2.4 Initialized.');
   });
 
 })();
