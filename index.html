@@ -886,13 +886,26 @@
           
           <!-- Image Upload / Camera Trigger -->
           <div>
-            <label class="block text-[10px] text-slate-400 uppercase mb-1">Meal Snapshot (Camera / Gallery)</label>
+            <label class="block text-[10px] text-slate-400 uppercase mb-1">Meal Snapshot (Gallery / Files / Camera)</label>
             <div id="imageDropzone" class="border-2 border-dashed border-slate-700 hover:border-cyan-400/60 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/50">
-              <input type="file" id="aiImageInput" accept="image/*" capture="environment" class="hidden">
-              <div id="dropzoneContent">
-                <i data-lucide="camera" class="w-8 h-8 text-cyan-400/70 mx-auto mb-1"></i>
-                <div class="text-xs text-slate-300 font-semibold">Tap to capture photo or upload meal snapshot</div>
-                <div class="text-[10px] text-slate-500 mt-0.5">JPG, PNG, WebP supported</div>
+              <input type="file" id="aiImageInput" accept="image/*" class="hidden">
+              <input type="file" id="aiCameraInput" accept="image/*" capture="environment" class="hidden">
+              <div id="dropzoneContent" class="space-y-2.5">
+                <i data-lucide="image-plus" class="w-8 h-8 text-cyan-400/70 mx-auto"></i>
+                <div>
+                  <div class="text-xs text-slate-300 font-semibold">Upload meal photo from files or take a snapshot</div>
+                  <div class="text-[10px] text-slate-500 mt-0.5">JPG, PNG, WebP supported</div>
+                </div>
+                <div class="flex items-center justify-center gap-2 pt-1">
+                  <button type="button" id="aiUploadFileBtn" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 font-bold text-[11px] flex items-center space-x-1.5 transition active:scale-95">
+                    <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
+                    <span>Choose File / Gallery</span>
+                  </button>
+                  <button type="button" id="aiCameraBtn" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-500/40 text-slate-200 font-bold text-[11px] flex items-center space-x-1.5 transition active:scale-95">
+                    <i data-lucide="camera" class="w-3.5 h-3.5 text-cyan-400"></i>
+                    <span>Camera</span>
+                  </button>
+                </div>
               </div>
               <div id="imagePreviewContainer" class="hidden relative">
                 <img id="imagePreview" src="" alt="Meal preview" class="max-h-48 mx-auto rounded-lg border border-slate-700 object-contain">

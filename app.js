@@ -2282,38 +2282,58 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     // AI Vision: Dropzone & Image Selection
     const imageDropzone = document.getElementById('imageDropzone');
     const aiImageInput = document.getElementById('aiImageInput');
+    const aiCameraInput = document.getElementById('aiCameraInput');
+    const aiUploadFileBtn = document.getElementById('aiUploadFileBtn');
+    const aiCameraBtn = document.getElementById('aiCameraBtn');
     const dropzoneContent = document.getElementById('dropzoneContent');
     const imagePreviewContainer = document.getElementById('imagePreviewContainer');
     const imagePreview = document.getElementById('imagePreview');
     const removeImageBtn = document.getElementById('removeImageBtn');
 
+    function handleSelectedAiImageFile(file) {
+      if (!file) return;
+      aiImageMime = file.type || 'image/jpeg';
+      const reader = new FileReader();
+      reader.onload = (re) => {
+        const fullDataUrl = re.target.result;
+        imagePreview.src = fullDataUrl;
+        aiImageBase64 = fullDataUrl.split(',')[1];
+        dropzoneContent.classList.add('hidden');
+        imagePreviewContainer.classList.remove('hidden');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    aiUploadFileBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      aiImageInput?.click();
+    });
+
+    aiCameraBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      aiCameraInput?.click();
+    });
+
     imageDropzone?.addEventListener('click', (e) => {
-      if (e.target !== removeImageBtn && !removeImageBtn.contains(e.target)) {
-        aiImageInput.click();
+      if (e.target !== removeImageBtn && !removeImageBtn?.contains(e.target)) {
+        aiImageInput?.click();
       }
     });
 
     aiImageInput?.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (file) {
-        aiImageMime = file.type;
-        const reader = new FileReader();
-        reader.onload = (re) => {
-          const fullDataUrl = re.target.result;
-          imagePreview.src = fullDataUrl;
-          aiImageBase64 = fullDataUrl.split(',')[1];
-          dropzoneContent.classList.add('hidden');
-          imagePreviewContainer.classList.remove('hidden');
-        };
-        reader.readAsDataURL(file);
-      }
+      handleSelectedAiImageFile(e.target.files?.[0]);
+    });
+
+    aiCameraInput?.addEventListener('change', (e) => {
+      handleSelectedAiImageFile(e.target.files?.[0]);
     });
 
     removeImageBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       aiImageBase64 = null;
       aiImageMime = null;
-      aiImageInput.value = '';
+      if (aiImageInput) aiImageInput.value = '';
+      if (aiCameraInput) aiCameraInput.value = '';
       imagePreview.src = '';
       imagePreviewContainer.classList.add('hidden');
       dropzoneContent.classList.remove('hidden');
