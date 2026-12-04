@@ -1,4 +1,4 @@
-const CACHE_NAME = "tahiti-telemetry-v2.5";
+const CACHE_NAME = "tahiti-telemetry-v2.6";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -49,26 +49,25 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Network-First with offline cache fallback so updates arrive immediately on refresh
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request)
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const responseToCache = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseToCache);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(() => {
-          // If network fails and no cached response, return cached index.html for navigation
+    fetch(event.request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200) {
+          const responseToCache = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(event.request, responseToCache);
+          });
+        }
+        return networkResponse;
+      })
+      .catch(() => {
+        return caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
+          if (cachedResponse) return cachedResponse;
           if (event.request.mode === "navigate") {
             return caches.match("./index.html");
           }
         });
-
-      return cachedResponse || fetchPromise;
-    })
+      })
   );
 });

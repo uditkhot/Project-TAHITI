@@ -2279,12 +2279,9 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       showToast(`Logged: ${name} (+${protein}g P)`, 'check-circle');
     });
 
-    // AI Vision: Dropzone & Image Selection
-    const imageDropzone = document.getElementById('imageDropzone');
+    // AI Vision: Image Selection (Native <label for> triggers for Camera & Gallery/Files)
     const aiImageInput = document.getElementById('aiImageInput');
     const aiCameraInput = document.getElementById('aiCameraInput');
-    const aiUploadFileBtn = document.getElementById('aiUploadFileBtn');
-    const aiCameraBtn = document.getElementById('aiCameraBtn');
     const dropzoneContent = document.getElementById('dropzoneContent');
     const imagePreviewContainer = document.getElementById('imagePreviewContainer');
     const imagePreview = document.getElementById('imagePreview');
@@ -2303,22 +2300,6 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       };
       reader.readAsDataURL(file);
     }
-
-    aiUploadFileBtn?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      aiImageInput?.click();
-    });
-
-    aiCameraBtn?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      aiCameraInput?.click();
-    });
-
-    imageDropzone?.addEventListener('click', (e) => {
-      if (e.target !== removeImageBtn && !removeImageBtn?.contains(e.target)) {
-        aiImageInput?.click();
-      }
-    });
 
     aiImageInput?.addEventListener('change', (e) => {
       handleSelectedAiImageFile(e.target.files?.[0]);
