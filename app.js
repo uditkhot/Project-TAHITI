@@ -139,6 +139,13 @@
   let activeDate = getTodayDateString();
   let aiImageBase64 = null;
   let aiImageMime = null;
+  let activeQueuedMealId = null;
+  let isProcessingAiQueue = false;
+
+  const GEMINI_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  const AI_QUEUE_DB_NAME = 'tahiti_ai_queue_db';
+  const AI_QUEUE_STORE = 'pending_meals';
+  let memoryQueueFallback = [];
 
   // --- HELPER UTILITIES ---
 
@@ -696,6 +703,7 @@
   // 4. Tab 2: Clockwork Nutrition (Presets & Feed)
   function renderTabNutrition() {
     renderPresetsList();
+    renderPendingAiQueue();
     renderLoggedMealsFeed();
   }
 
@@ -1515,47 +1523,158 @@ Analyze the 7-day telemetry data above:
     return markdown;
   }
 
-  // --- GEMINI VISION AI ENGINE ---
+  // --- INDEXEDDB AI PENDING QUEUE ---
 
-  async function executeAiAnalysis() {
-    const apiKey = state.settings.geminiApiKey || '';
-    if (!apiKey) {
-      alert('Gemini API Key missing! Please enter your key in Tab 4 (Settings) or enter it now.');
-      switchTab('tabSettings');
-      return;
+  let aiQueueDbPromise = null;
+
+  function openAiQueueDb() {
+    if (!window.indexedDB) {
+      return Promise.reject(new Error('IndexedDB unavailable'));
     }
+    if (aiQueueDbPromise) return aiQueueDbPromise;
 
-    const model = state.settings.geminiModel || 'gemini-2.5-flash';
-    const textDesc = document.getElementById('aiTextDescription').value.trim();
+    aiQueueDbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(AI_QUEUE_DB_NAME, 1);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(AI_QUEUE_STORE)) {
+          db.createObjectStore(AI_QUEUE_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = (e) => {
+        const db = e.target.result;
+        db.onversionchange = () => {
+          db.close();
+          aiQueueDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = (e) => {
+        aiQueueDbPromise = null;
+        reject(e.target.error || new Error('IndexedDB open failed'));
+      };
+      req.onblocked = () => {
+        aiQueueDbPromise = null;
+        reject(new Error('IndexedDB blocked'));
+      };
+    });
+    return aiQueueDbPromise;
+  }
 
-    if (!aiImageBase64 && !textDesc) {
-      alert('Please provide either a meal snapshot photo or a description of the meal.');
-      return;
-    }
-
-    const loadingIndicator = document.getElementById('aiLoadingIndicator');
-    const resultCard = document.getElementById('aiResultCard');
-    const runBtn = document.getElementById('runAiAnalysisBtn');
-
-    loadingIndicator.classList.remove('hidden');
-    resultCard.classList.add('hidden');
-    runBtn.disabled = true;
-
+  async function getAllQueuedMeals() {
     try {
-      const parts = [];
+      const db = await openAiQueueDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(AI_QUEUE_STORE, 'readonly');
+        const store = tx.objectStore(AI_QUEUE_STORE);
+        const req = store.getAll();
+        req.onsuccess = () => resolve((req.result || []).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
+        req.onerror = () => reject(req.error);
+      });
+    } catch (e) {
+      return [...memoryQueueFallback].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    }
+  }
 
-      // Add image if attached
-      if (aiImageBase64) {
-        parts.push({
-          inlineData: {
-            mimeType: aiImageMime || 'image/jpeg',
-            data: aiImageBase64
+  async function putQueuedMeal(item) {
+    try {
+      const db = await openAiQueueDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(AI_QUEUE_STORE, 'readwrite');
+        const store = tx.objectStore(AI_QUEUE_STORE);
+        store.put(item);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+      });
+    } catch (e) {
+      const idx = memoryQueueFallback.findIndex((m) => m.id === item.id);
+      if (idx >= 0) memoryQueueFallback[idx] = item;
+      else memoryQueueFallback.push(item);
+    }
+  }
+
+  async function deleteQueuedMeal(id) {
+    try {
+      const db = await openAiQueueDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(AI_QUEUE_STORE, 'readwrite');
+        const store = tx.objectStore(AI_QUEUE_STORE);
+        store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+      });
+    } catch (e) {
+      memoryQueueFallback = memoryQueueFallback.filter((m) => m.id !== id);
+    }
+  }
+
+  // --- CLIENT-SIDE PHOTO COMPRESSION ---
+
+  function compressImageFile(file, maxDim = 1024, quality = 0.82) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onerror = () => resolve(null);
+      reader.onload = (re) => {
+        const rawDataUrl = re.target.result;
+        const rawBase64 = rawDataUrl.split(',')[1];
+        const rawMime = file.type || 'image/jpeg';
+
+        const img = new Image();
+        img.onerror = () => resolve({ dataUrl: rawDataUrl, base64: rawBase64, mime: rawMime });
+        img.onload = () => {
+          try {
+            let w = img.naturalWidth || img.width;
+            let h = img.naturalHeight || img.height;
+            if (!w || !h) {
+              resolve({ dataUrl: rawDataUrl, base64: rawBase64, mime: rawMime });
+              return;
+            }
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
+            const compressedBase64 = compressedDataUrl.split(',')[1];
+            resolve({
+              dataUrl: compressedDataUrl,
+              base64: compressedBase64,
+              mime: 'image/jpeg'
+            });
+          } catch (canvasErr) {
+            resolve({ dataUrl: rawDataUrl, base64: rawBase64, mime: rawMime });
           }
-        });
-      }
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
 
-      // Prompt
-      const systemPrompt = `You are JARVIS, an expert precision fitness and nutritional telemetry AI analyzing meals for body recomposition.
+  // --- GEMINI VISION AI ENGINE (WITH AUTO-FALLBACK & AUTO-QUEUE) ---
+
+  function buildMealVisionParts(imageBase64, imageMime, textDesc) {
+    const parts = [];
+    if (imageBase64) {
+      parts.push({
+        inlineData: {
+          mimeType: imageMime || 'image/jpeg',
+          data: imageBase64
+        }
+      });
+    }
+    const systemPrompt = `You are JARVIS, an expert precision fitness and nutritional telemetry AI analyzing meals for body recomposition.
 Analyze this meal (from the provided image and/or user notes) with clinical accuracy, especially calibrated for Indian home cooking, gym diets, and body recomposition.
 User meal notes: "${textDesc || 'Visual meal identification only'}".
 
@@ -1568,57 +1687,490 @@ You MUST return a STRICT JSON object only (no markdown, no backticks, no convers
   "fat": 12
 }
 Estimate realistic portion sizes and account for standard cooking oils. All macronutrient values MUST be valid numbers.`;
+    parts.push({ text: systemPrompt });
+    return parts;
+  }
 
-      parts.push({ text: systemPrompt });
+  function getCandidateModels() {
+    const primary = (state.settings.geminiModel || 'gemini-2.5-flash').trim();
+    const list = [];
+    [primary, ...GEMINI_FALLBACK_MODELS].forEach((m) => {
+      if (m && !list.includes(m)) list.push(m);
+    });
+    return list;
+  }
+
+  function cleanAndParseGeminiJson(rawText) {
+    let cleaned = (rawText || '').trim();
+    if (cleaned.startsWith('```json')) cleaned = cleaned.substring(7);
+    if (cleaned.startsWith('```')) cleaned = cleaned.substring(3);
+    if (cleaned.endsWith('```')) cleaned = cleaned.substring(0, cleaned.length - 3);
+    cleaned = cleaned.trim();
+    return JSON.parse(cleaned);
+  }
+
+  async function callGeminiWithFallback(parts, onStatus) {
+    const apiKey = state.settings.geminiApiKey || '';
+    const models = getCandidateModels();
+    let lastError = null;
+
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (i > 0 && onStatus) {
+        onStatus(`Primary busy — switching to ${model}...`);
+      }
 
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
 
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: parts }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.2
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: parts }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.2
+            }
+          })
+        });
+        clearTimeout(timeoutId);
+
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({}));
+          const msg = errorData.error?.message || `HTTP ${response.status}: ${response.statusText}`;
+          const err = new Error(msg);
+          err.status = response.status;
+          // Auth/bad-request errors (except 404 model-not-found) won't succeed on fallback models
+          const isAuthOrInvalid = (response.status === 400 || response.status === 401 || response.status === 403);
+          err.isTransient = !isAuthOrInvalid;
+          if (isAuthOrInvalid) {
+            throw err;
           }
-        })
+          lastError = err;
+          if (i < models.length - 1) {
+            await new Promise((r) => setTimeout(r, 450));
+          }
+          continue;
+        }
+
+        const data = await response.json();
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          const emptyErr = new Error('Gemini returned an empty response.');
+          emptyErr.isTransient = true;
+          lastError = emptyErr;
+          continue;
+        }
+
+        const parsed = cleanAndParseGeminiJson(rawText);
+        return { parsed, modelUsed: model };
+      } catch (err) {
+        clearTimeout(timeoutId);
+        if (err.isTransient === false) {
+          throw err;
+        }
+        err.isTransient = true;
+        lastError = err;
+        if (i < models.length - 1) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+    }
+
+    const finalErr = new Error(lastError?.message || 'All Gemini models unavailable');
+    finalErr.isTransient = true;
+    throw finalErr;
+  }
+
+  function resetAiModalInputs() {
+    activeQueuedMealId = null;
+    aiImageBase64 = null;
+    aiImageMime = null;
+    const aiImageInput = document.getElementById('aiImageInput');
+    const aiCameraInput = document.getElementById('aiCameraInput');
+    const imagePreview = document.getElementById('imagePreview');
+    const imagePreviewContainer = document.getElementById('imagePreviewContainer');
+    const dropzoneContent = document.getElementById('dropzoneContent');
+    const textInput = document.getElementById('aiTextDescription');
+    const resultCard = document.getElementById('aiResultCard');
+    const queuedBanner = document.getElementById('aiQueuedContextBanner');
+
+    if (aiImageInput) aiImageInput.value = '';
+    if (aiCameraInput) aiCameraInput.value = '';
+    if (imagePreview) imagePreview.src = '';
+    if (imagePreviewContainer) imagePreviewContainer.classList.add('hidden');
+    if (dropzoneContent) dropzoneContent.classList.remove('hidden');
+    if (textInput) textInput.value = '';
+    if (resultCard) resultCard.classList.add('hidden');
+    if (queuedBanner) {
+      queuedBanner.textContent = '';
+      queuedBanner.classList.add('hidden');
+    }
+  }
+
+  function populateAiResultCard(parsed, queuedItem = null) {
+    document.getElementById('aiResultName').value = parsed.name || 'AI Analyzed Meal';
+    document.getElementById('aiResultKcal').value = Math.round(Number(parsed.kcal || 0));
+    document.getElementById('aiResultProtein').value = Math.round(Number(parsed.protein || 0));
+    document.getElementById('aiResultCarbs').value = Math.round(Number(parsed.carbs || 0));
+    document.getElementById('aiResultFat').value = Math.round(Number(parsed.fat || 0));
+
+    const queuedBanner = document.getElementById('aiQueuedContextBanner');
+    if (queuedBanner) {
+      if (queuedItem) {
+        queuedBanner.textContent = `Queued Snapshot: ${queuedItem.date} • ${queuedItem.time}`;
+        queuedBanner.classList.remove('hidden');
+      } else {
+        queuedBanner.textContent = '';
+        queuedBanner.classList.add('hidden');
+      }
+    }
+    document.getElementById('aiResultCard').classList.remove('hidden');
+  }
+
+  function requestBrowserNotificationOnce() {
+    try {
+      if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    } catch (e) {
+      // Ignore on unsupported mobile browsers
+    }
+  }
+
+  function sendReadyNotification(mealName, kcal, protein) {
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('Project TAHITI // Meal Ready', {
+          body: `${mealName} (${kcal} kcal, ${protein}g P) — Tap to confirm & log.`
+        });
+      }
+    } catch (e) {
+      // Ignore if notifications restricted
+    }
+  }
+
+  async function renderPendingAiQueue() {
+    const section = document.getElementById('pendingAiQueueSection');
+    const listEl = document.getElementById('pendingAiQueueList');
+    const countBadge = document.getElementById('pendingAiCountBadge');
+    if (!section || !listEl || !countBadge) return;
+
+    const items = await getAllQueuedMeals();
+    if (items.length === 0) {
+      section.classList.add('hidden');
+      listEl.innerHTML = '';
+      return;
+    }
+
+    section.classList.remove('hidden');
+    const readyCount = items.filter((i) => i.status === 'ready').length;
+    countBadge.textContent = readyCount > 0 ? `${readyCount} ready • ${items.length} total` : `${items.length} queued`;
+    listEl.innerHTML = '';
+
+    items.forEach((item) => {
+      const card = document.createElement('div');
+      const isReady = item.status === 'ready' && item.result;
+      const isAnalyzing = item.status === 'analyzing';
+
+      card.className = isReady
+        ? 'p-2.5 rounded-lg bg-slate-950 border border-emerald-500/50 space-y-2'
+        : 'p-2.5 rounded-lg bg-slate-950 border border-amber-500/30 space-y-2';
+
+      const thumbHtml = item.imageBase64
+        ? `<img src="data:${item.imageMime || 'image/jpeg'};base64,${item.imageBase64}" alt="Queued meal" class="w-12 h-12 rounded-md object-cover border border-slate-700 shrink-0">`
+        : `<div class="w-12 h-12 rounded-md bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+             <i data-lucide="file-text" class="w-5 h-5 text-cyan-400"></i>
+           </div>`;
+
+      const titleText = isReady
+        ? escapeHtml(item.result.name || 'Analyzed Meal')
+        : escapeHtml(item.textDesc || 'Photo Meal Snapshot');
+
+      const statusBadge = isReady
+        ? `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/40 font-bold">READY TO CONFIRM</span>`
+        : isAnalyzing
+          ? `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/40 font-bold">ANALYZING...</span>`
+          : `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-500/40">AUTO-RETRY QUEUED</span>`;
+
+      const detailLine = isReady
+        ? `<div class="text-[10px] font-mono text-slate-300">
+             <span class="text-cyan-400 font-bold">${Math.round(Number(item.result.kcal || 0))} kcal</span> &bull;
+             <span class="text-sky-300">${Math.round(Number(item.result.protein || 0))}g P</span> &bull;
+             <span class="text-emerald-300">${Math.round(Number(item.result.carbs || 0))}g C</span> &bull;
+             <span class="text-amber-300">${Math.round(Number(item.result.fat || 0))}g F</span>
+           </div>`
+        : `<div class="text-[10px] font-mono text-slate-500 line-clamp-1">${escapeHtml(item.lastError || 'Waiting for model availability...')}</div>`;
+
+      const actionsHtml = isReady
+        ? `<div class="flex items-center gap-1.5 pt-1">
+             <button type="button" class="pq-confirm-btn flex-1 py-1.5 px-2 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-mono font-bold text-[11px] transition active:scale-95">
+               Confirm & Log
+             </button>
+             <button type="button" class="pq-review-btn py-1.5 px-2.5 rounded bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 font-mono font-semibold text-[11px] transition">
+               Edit
+             </button>
+             <button type="button" class="pq-discard-btn p-1.5 rounded bg-slate-900 hover:bg-rose-950 border border-slate-800 text-slate-400 hover:text-rose-300 transition" title="Discard">
+               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+             </button>
+           </div>`
+        : `<div class="flex items-center gap-1.5 pt-1">
+             <button type="button" class="pq-retry-btn flex-1 py-1.5 px-2 rounded bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 font-mono font-bold text-[11px] transition active:scale-95" ${isAnalyzing ? 'disabled' : ''}>
+               ${isAnalyzing ? 'Retrying...' : 'Retry Now'}
+             </button>
+             <button type="button" class="pq-discard-btn p-1.5 rounded bg-slate-900 hover:bg-rose-950 border border-slate-800 text-slate-400 hover:text-rose-300 transition" title="Discard">
+               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+             </button>
+           </div>`;
+
+      card.innerHTML = `
+        <div class="flex items-start space-x-2.5">
+          ${thumbHtml}
+          <div class="flex-1 min-w-0 space-y-1">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[10px] font-mono text-slate-400">${escapeHtml(item.date)} &bull; ${escapeHtml(item.time)}</span>
+              ${statusBadge}
+            </div>
+            <div class="text-xs font-semibold text-slate-200 line-clamp-1">${titleText}</div>
+            ${detailLine}
+          </div>
+        </div>
+        ${actionsHtml}
+      `;
+
+      card.querySelector('.pq-confirm-btn')?.addEventListener('click', () => commitQueuedMeal(item));
+      card.querySelector('.pq-review-btn')?.addEventListener('click', () => openQueuedMealInModal(item));
+      card.querySelector('.pq-retry-btn')?.addEventListener('click', () => retrySingleQueuedMeal(item.id, false));
+      card.querySelector('.pq-discard-btn')?.addEventListener('click', async () => {
+        await deleteQueuedMeal(item.id);
+        renderPendingAiQueue();
+        showToast('Removed from Pending AI Queue', 'trash');
       });
 
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error?.message || `HTTP ${response.status}: ${response.statusText}`);
+      listEl.appendChild(card);
+    });
+
+    if (window.lucide) lucide.createIcons();
+  }
+
+  async function commitQueuedMeal(item, overrideValues = null) {
+    const vals = overrideValues || item.result;
+    if (!vals) return;
+    const targetDate = item.date || activeDate;
+    const day = ensureDay(targetDate);
+    const mealName = (vals.name || 'AI Analyzed Meal').trim();
+    const kcal = Math.round(Number(vals.kcal || 0));
+    const protein = Math.round(Number(vals.protein || 0));
+    const carbs = Math.round(Number(vals.carbs || 0));
+    const fat = Math.round(Number(vals.fat || 0));
+
+    day.meals.push({
+      id: 'ai-' + Date.now(),
+      time: item.time || formatTimeNow(),
+      name: mealName,
+      kcal,
+      protein,
+      carbs,
+      fat,
+      source: 'ai'
+    });
+
+    await deleteQueuedMeal(item.id);
+    saveState();
+    renderTopHUD();
+    renderLoggedMealsFeed();
+    renderPresetsList();
+    renderPendingAiQueue();
+    showToast(`Logged (${targetDate} ${item.time}): ${mealName}`, 'sparkles');
+  }
+
+  function openQueuedMealInModal(item) {
+    resetAiModalInputs();
+    activeQueuedMealId = item.id;
+
+    if (item.imageBase64) {
+      aiImageBase64 = item.imageBase64;
+      aiImageMime = item.imageMime || 'image/jpeg';
+      document.getElementById('imagePreview').src = `data:${aiImageMime};base64,${aiImageBase64}`;
+      document.getElementById('dropzoneContent').classList.add('hidden');
+      document.getElementById('imagePreviewContainer').classList.remove('hidden');
+    }
+    document.getElementById('aiTextDescription').value = item.textDesc || '';
+
+    if (item.result) {
+      populateAiResultCard(item.result, item);
+    }
+    document.getElementById('aiVisionModal').classList.remove('hidden');
+    if (window.lucide) lucide.createIcons();
+  }
+
+  async function retrySingleQueuedMeal(itemId, silent = true) {
+    if (!state.settings.geminiApiKey || navigator.onLine === false) return false;
+    const all = await getAllQueuedMeals();
+    const item = all.find((x) => x.id === itemId);
+    if (!item || item.status === 'ready') return false;
+
+    item.status = 'analyzing';
+    await putQueuedMeal(item);
+    renderPendingAiQueue();
+
+    try {
+      const parts = buildMealVisionParts(item.imageBase64, item.imageMime, item.textDesc);
+      const { parsed, modelUsed } = await callGeminiWithFallback(parts);
+
+      item.status = 'ready';
+      item.result = {
+        name: parsed.name || 'AI Analyzed Meal',
+        kcal: Math.round(Number(parsed.kcal || 0)),
+        protein: Math.round(Number(parsed.protein || 0)),
+        carbs: Math.round(Number(parsed.carbs || 0)),
+        fat: Math.round(Number(parsed.fat || 0)),
+        modelUsed
+      };
+      item.lastError = '';
+      await putQueuedMeal(item);
+      renderPendingAiQueue();
+      showToast(`AI Meal Ready: ${item.result.name}`, 'sparkles');
+      sendReadyNotification(item.result.name, item.result.kcal, item.result.protein);
+      return true;
+    } catch (err) {
+      item.status = 'pending';
+      item.attempts = (item.attempts || 0) + 1;
+      item.lastAttemptAt = Date.now();
+      item.lastError = err.message || 'Model unavailable';
+      await putQueuedMeal(item);
+      renderPendingAiQueue();
+      if (!silent) {
+        showToast(`Still unavailable: ${item.lastError}`, 'clock');
+      }
+      return false;
+    }
+  }
+
+  async function processPendingAiQueue(force = false) {
+    if (isProcessingAiQueue) return;
+    if (!state.settings.geminiApiKey) return;
+    if (navigator.onLine === false) return;
+    if (!force && document.visibilityState === 'hidden') return;
+
+    const all = await getAllQueuedMeals();
+    const now = Date.now();
+    const pendingItems = all.filter((item) => {
+      if (item.status !== 'pending') return false;
+      if (force) return true;
+      return (now - Number(item.lastAttemptAt || 0)) >= 30000;
+    });
+
+    if (pendingItems.length === 0) return;
+
+    isProcessingAiQueue = true;
+    try {
+      for (const item of pendingItems) {
+        await retrySingleQueuedMeal(item.id, true);
+      }
+    } finally {
+      isProcessingAiQueue = false;
+    }
+  }
+
+  async function executeAiAnalysis() {
+    const apiKey = state.settings.geminiApiKey || '';
+    if (!apiKey) {
+      alert('Gemini API Key missing! Please enter your key in Tab 4 (Settings) or enter it now.');
+      switchTab('tabSettings');
+      return;
+    }
+
+    const textDesc = document.getElementById('aiTextDescription').value.trim();
+
+    if (!aiImageBase64 && !textDesc) {
+      alert('Please provide either a meal snapshot photo or a description of the meal.');
+      return;
+    }
+
+    const loadingIndicator = document.getElementById('aiLoadingIndicator');
+    const subtextEl = document.getElementById('aiLoadingSubtext');
+    const resultCard = document.getElementById('aiResultCard');
+    const runBtn = document.getElementById('runAiAnalysisBtn');
+
+    if (subtextEl) subtextEl.textContent = 'Parsing macros, portion density & ingredients';
+    loadingIndicator.classList.remove('hidden');
+    resultCard.classList.add('hidden');
+    runBtn.disabled = true;
+
+    try {
+      const parts = buildMealVisionParts(aiImageBase64, aiImageMime, textDesc);
+      const { parsed, modelUsed } = await callGeminiWithFallback(parts, (statusMsg) => {
+        if (subtextEl) subtextEl.textContent = statusMsg;
+      });
+
+      let queuedItem = null;
+      if (activeQueuedMealId) {
+        const all = await getAllQueuedMeals();
+        queuedItem = all.find((x) => x.id === activeQueuedMealId) || null;
+        if (queuedItem) {
+          queuedItem.status = 'ready';
+          queuedItem.result = {
+            name: parsed.name || 'AI Analyzed Meal',
+            kcal: Math.round(Number(parsed.kcal || 0)),
+            protein: Math.round(Number(parsed.protein || 0)),
+            carbs: Math.round(Number(parsed.carbs || 0)),
+            fat: Math.round(Number(parsed.fat || 0)),
+            modelUsed
+          };
+          queuedItem.lastError = '';
+          await putQueuedMeal(queuedItem);
+          renderPendingAiQueue();
+        }
       }
 
-      const data = await response.json();
-      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-      if (!rawText) {
-        throw new Error('Gemini returned an empty response.');
-      }
-
-      // Parse JSON from response (handling optional ```json wrappers)
-      let cleaned = rawText.trim();
-      if (cleaned.startsWith('```json')) cleaned = cleaned.substring(7);
-      if (cleaned.startsWith('```')) cleaned = cleaned.substring(3);
-      if (cleaned.endsWith('```')) cleaned = cleaned.substring(0, cleaned.length - 3);
-      cleaned = cleaned.trim();
-
-      const parsed = JSON.parse(cleaned);
-
-      // Populate preview card
-      document.getElementById('aiResultName').value = parsed.name || 'AI Analyzed Meal';
-      document.getElementById('aiResultKcal').value = Math.round(Number(parsed.kcal || 0));
-      document.getElementById('aiResultProtein').value = Math.round(Number(parsed.protein || 0));
-      document.getElementById('aiResultCarbs').value = Math.round(Number(parsed.carbs || 0));
-      document.getElementById('aiResultFat').value = Math.round(Number(parsed.fat || 0));
-
-      resultCard.classList.remove('hidden');
-      showToast('JARVIS Telemetry Analysis Complete', 'sparkles');
+      populateAiResultCard(parsed, queuedItem);
+      showToast(`JARVIS Analysis Complete (${modelUsed})`, 'sparkles');
 
     } catch (err) {
       console.error('[TAHITI] AI Analysis failed:', err);
-      alert(`JARVIS AI Analysis failed: ${err.message}\n\nPlease check your API key, internet connection, or model name.`);
+      if (err.isTransient === false) {
+        alert(`JARVIS AI Key/Request Error: ${err.message}\n\nPlease verify your Gemini API key in Settings.`);
+      } else {
+        // Auto-queue immediately so the user can eat hot food without retrying
+        if (activeQueuedMealId) {
+          const all = await getAllQueuedMeals();
+          const existing = all.find((x) => x.id === activeQueuedMealId);
+          if (existing) {
+            existing.status = 'pending';
+            existing.attempts = (existing.attempts || 0) + 1;
+            existing.lastAttemptAt = Date.now();
+            existing.lastError = err.message || 'Model unavailable';
+            await putQueuedMeal(existing);
+          }
+        } else {
+          const newQueued = {
+            id: 'pq-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
+            date: activeDate,
+            time: formatTimeNow(),
+            createdAt: new Date().toISOString(),
+            imageBase64: aiImageBase64 || null,
+            imageMime: aiImageMime || 'image/jpeg',
+            textDesc: textDesc,
+            status: 'pending',
+            lastError: err.message || 'Model unavailable',
+            attempts: 1,
+            lastAttemptAt: Date.now(),
+            result: null
+          };
+          await putQueuedMeal(newQueued);
+          requestBrowserNotificationOnce();
+        }
+
+        document.getElementById('aiVisionModal').classList.add('hidden');
+        resetAiModalInputs();
+        await renderPendingAiQueue();
+        showToast('Models busy — saved to Pending Queue! Eat now, confirm later.', 'clock');
+      }
     } finally {
       loadingIndicator.classList.add('hidden');
       runBtn.disabled = false;
@@ -1653,8 +2205,6 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
       return;
     }
 
-    const model = state.settings.geminiModel || 'gemini-2.5-flash';
-
     try {
       if (aiBtn) aiBtn.disabled = true;
       if (btnText) btnText.textContent = 'Estimating...';
@@ -1677,41 +2227,9 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
   "fat": 14.0
 }`;
 
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.2
-          }
-        })
+      const { parsed } = await callGeminiWithFallback([{ text: prompt }], (statusMsg) => {
+        if (statusEl) statusEl.textContent = statusMsg;
       });
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        const errJson = await response.json().catch(() => ({}));
-        throw new Error(errJson.error?.message || `HTTP ${response.status}`);
-      }
-
-      const resData = await response.json();
-      const rawText = resData.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) throw new Error('Empty response from Gemini');
-
-      let cleaned = rawText.trim();
-      if (cleaned.startsWith('```json')) cleaned = cleaned.substring(7);
-      if (cleaned.startsWith('```')) cleaned = cleaned.substring(3);
-      if (cleaned.endsWith('```')) cleaned = cleaned.substring(0, cleaned.length - 3);
-      cleaned = cleaned.trim();
-
-      const parsed = JSON.parse(cleaned);
 
       if (parsed.name && nameInput) nameInput.value = parsed.name;
       const elKcal = document.getElementById('quickMacroKcal');
@@ -2234,10 +2752,15 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
 
     // 5. Tab 2: Modals & Manual Meal
     document.getElementById('openAiModalBtn')?.addEventListener('click', () => {
+      resetAiModalInputs();
       document.getElementById('aiVisionModal').classList.remove('hidden');
     });
     document.getElementById('closeAiModalBtn')?.addEventListener('click', () => {
       document.getElementById('aiVisionModal').classList.add('hidden');
+      resetAiModalInputs();
+    });
+    document.getElementById('retryAllPendingAiBtn')?.addEventListener('click', () => {
+      processPendingAiQueue(true);
     });
 
     // Inline AI Estimate Button
@@ -2287,18 +2810,15 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     const imagePreview = document.getElementById('imagePreview');
     const removeImageBtn = document.getElementById('removeImageBtn');
 
-    function handleSelectedAiImageFile(file) {
+    async function handleSelectedAiImageFile(file) {
       if (!file) return;
-      aiImageMime = file.type || 'image/jpeg';
-      const reader = new FileReader();
-      reader.onload = (re) => {
-        const fullDataUrl = re.target.result;
-        imagePreview.src = fullDataUrl;
-        aiImageBase64 = fullDataUrl.split(',')[1];
-        dropzoneContent.classList.add('hidden');
-        imagePreviewContainer.classList.remove('hidden');
-      };
-      reader.readAsDataURL(file);
+      const compressed = await compressImageFile(file);
+      if (!compressed) return;
+      imagePreview.src = compressed.dataUrl;
+      aiImageBase64 = compressed.base64;
+      aiImageMime = compressed.mime || 'image/jpeg';
+      dropzoneContent.classList.add('hidden');
+      imagePreviewContainer.classList.remove('hidden');
     }
 
     aiImageInput?.addEventListener('change', (e) => {
@@ -2326,12 +2846,23 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     });
 
     // Commit AI Meal to Log
-    document.getElementById('commitAiMealBtn')?.addEventListener('click', () => {
+    document.getElementById('commitAiMealBtn')?.addEventListener('click', async () => {
       const name = document.getElementById('aiResultName').value.trim();
       const kcal = Number(document.getElementById('aiResultKcal').value || 0);
       const protein = Number(document.getElementById('aiResultProtein').value || 0);
       const carbs = Number(document.getElementById('aiResultCarbs').value || 0);
       const fat = Number(document.getElementById('aiResultFat').value || 0);
+
+      if (activeQueuedMealId) {
+        const all = await getAllQueuedMeals();
+        const queuedItem = all.find((x) => x.id === activeQueuedMealId);
+        if (queuedItem) {
+          await commitQueuedMeal(queuedItem, { name, kcal, protein, carbs, fat });
+          document.getElementById('aiVisionModal').classList.add('hidden');
+          resetAiModalInputs();
+          return;
+        }
+      }
 
       const day = ensureDay(activeDate);
       day.meals.push({
@@ -2352,9 +2883,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
 
       // Close modal & reset
       document.getElementById('aiVisionModal').classList.add('hidden');
-      document.getElementById('aiResultCard').classList.add('hidden');
-      document.getElementById('aiTextDescription').value = '';
-      removeImageBtn.click();
+      resetAiModalInputs();
 
       showToast(`Logged AI Meal: ${name}`, 'sparkles');
     });
@@ -2593,7 +3122,18 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       pullFromGoogleSheets(true);
     }
 
-    console.log('[TAHITI] Project TAHITI v2.4 Initialized.');
+    // Auto-retry any pending queued AI meal snapshots
+    renderPendingAiQueue();
+    setTimeout(() => processPendingAiQueue(true), 1500);
+    window.addEventListener('online', () => processPendingAiQueue(true));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        processPendingAiQueue(false);
+      }
+    });
+    setInterval(() => processPendingAiQueue(false), 45000);
+
+    console.log('[TAHITI] Project TAHITI v2.7 Initialized.');
   });
 
 })();
