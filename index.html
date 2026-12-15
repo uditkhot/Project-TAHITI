@@ -455,37 +455,45 @@
 
 
     <!-- ================================================================= -->
-    <!-- TAB 2: CLOCKWORK NUTRITION (1-TAP PRESETS + AI VISION) -->
+    <!-- TAB 2: CLOCKWORK NUTRITION (QUICK LOGGER, MEAL SLOTS & AI VISION) -->
     <!-- ================================================================= -->
     <main id="tabNutrition" class="tab-pane hidden px-4 py-2 space-y-4">
-      
-      <!-- FREQUENTLY LOGGED MEALS (DYNAMIC LEARNED QUICK-PICKS) -->
-      <section class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
-        <div class="flex items-center justify-between mb-3">
-          <div class="flex items-center space-x-2">
-            <i data-lucide="history" class="w-4 h-4 text-cyan-400"></i>
-            <h2 class="text-xs font-bold font-mono tracking-wider text-cyan-300 uppercase">Frequently Logged Meals</h2>
-          </div>
-          <span class="text-[10px] font-mono text-slate-400">Learned Quick-Picks</span>
-        </div>
 
-        <!-- PRESETS CONTAINER -->
-        <div id="presetsContainer" class="space-y-2">
-          <!-- Preset buttons will be dynamically injected here -->
-        </div>
-      </section>
-
-      <!-- QUICK-ADD MACRO ENTRY (MANUAL / OFFLINE / ZERO-API) -->
+      <!-- QUICK-ADD MACRO ENTRY (TOP PRIORITY / MANUAL / AI ESTIMATE) -->
       <section class="bg-slate-900/80 border border-cyan-500/25 rounded-xl p-3.5 space-y-2.5 shadow-glow-cyan-sm">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <div class="flex items-center space-x-2">
             <i data-lucide="plus-circle" class="w-4 h-4 text-cyan-400"></i>
             <h2 class="text-xs font-bold font-mono tracking-wider text-cyan-300 uppercase">Quick Macro Logger</h2>
           </div>
-          <button type="button" id="openAiModalBtn" class="px-2.5 py-1 rounded-md bg-slate-950 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 text-[10px] font-mono font-bold flex items-center space-x-1.5 transition active:scale-95 shadow-glow-cyan-sm" title="Open JARVIS AI Photo & Multimodal Analyzer">
-            <i data-lucide="camera" class="w-3.5 h-3.5 text-cyan-400"></i>
-            <span>Photo AI</span>
-          </button>
+          <div class="flex items-center space-x-1.5">
+            <div class="flex items-center bg-slate-950 border border-slate-800 rounded-md p-0.5 font-mono text-[10px]">
+              <button type="button" id="nutritionDateTodayBtn" class="px-2 py-0.5 rounded transition font-bold">
+                Today
+              </button>
+              <button type="button" id="nutritionDateYesterdayBtn" class="px-2 py-0.5 rounded transition font-bold">
+                Yesterday
+              </button>
+            </div>
+            <button type="button" id="openAiModalBtn" class="px-2.5 py-1 rounded-md bg-slate-950 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 text-[10px] font-mono font-bold flex items-center space-x-1.5 transition active:scale-95 shadow-glow-cyan-sm" title="Open JARVIS AI Photo & Multimodal Analyzer">
+              <i data-lucide="camera" class="w-3.5 h-3.5 text-cyan-400"></i>
+              <span>Photo AI</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="nutritionDateAlert" class="hidden px-2.5 py-1 rounded-md bg-amber-950/60 border border-amber-500/30 text-[10px] font-mono text-amber-300 flex items-center justify-between">
+          <span id="nutritionDateAlertText">Logging for Yesterday</span>
+          <button type="button" id="nutritionBackToTodayBtn" class="underline hover:text-amber-200 font-bold">Back to Today</button>
+        </div>
+
+        <!-- Meal Type Selector (HealthifyMe-style slots) -->
+        <div id="quickMealSlotGroup" class="grid grid-cols-5 gap-1 font-mono text-[10px]">
+          <button type="button" class="quick-meal-slot-btn py-1.5 px-1 rounded-lg border transition text-center font-semibold truncate" data-slot="Breakfast">Breakfast</button>
+          <button type="button" class="quick-meal-slot-btn py-1.5 px-1 rounded-lg border transition text-center font-semibold truncate" data-slot="Morning Snack">AM Snack</button>
+          <button type="button" class="quick-meal-slot-btn py-1.5 px-1 rounded-lg border transition text-center font-semibold truncate" data-slot="Lunch">Lunch</button>
+          <button type="button" class="quick-meal-slot-btn py-1.5 px-1 rounded-lg border transition text-center font-semibold truncate" data-slot="Evening Snack">PM Snack</button>
+          <button type="button" class="quick-meal-slot-btn py-1.5 px-1 rounded-lg border transition text-center font-semibold truncate" data-slot="Dinner">Dinner</button>
         </div>
 
         <form id="quickMacroForm" class="space-y-2 font-mono text-xs">
@@ -528,7 +536,7 @@
           <!-- Submit Button -->
           <button type="submit" id="quickMacroSubmitBtn" class="w-full py-1.5 rounded-lg bg-cyan-950 hover:bg-cyan-900/80 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 font-bold text-xs uppercase tracking-wider transition flex items-center justify-center space-x-1.5 active:scale-95 shadow-glow-cyan-sm">
             <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-            <span>Log Meal</span>
+            <span id="quickMacroSubmitText">Log Meal</span>
           </button>
         </form>
       </section>
@@ -554,7 +562,32 @@
         </div>
       </section>
 
-      <!-- TODAY'S LOGGED MEALS FEED -->
+      <!-- FREQUENTLY LOGGED MEALS (COLLAPSIBLE / DYNAMIC LEARNED QUICK-PICKS) -->
+      <section class="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5">
+        <button type="button" id="toggleFrequentMealsBtn" class="w-full flex items-center justify-between text-left group">
+          <div class="flex items-center space-x-2">
+            <i data-lucide="history" class="w-4 h-4 text-cyan-400"></i>
+            <h2 class="text-xs font-bold font-mono tracking-wider text-cyan-300 uppercase">Frequently Logged Meals</h2>
+          </div>
+          <div class="flex items-center space-x-2">
+            <span id="frequentMealsCountBadge" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">0 saved</span>
+            <i id="frequentMealsChevron" data-lucide="chevron-down" class="w-4 h-4 text-slate-400 group-hover:text-cyan-300 transition-transform"></i>
+          </div>
+        </button>
+
+        <div id="frequentMealsBody" class="hidden mt-3 space-y-2">
+          <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+            <span>Tap a meal to log into <span id="frequentMealsTargetSlot" class="text-cyan-300 font-bold">Lunch</span></span>
+            <span>Auto-learned</span>
+          </div>
+          <!-- PRESETS CONTAINER -->
+          <div id="presetsContainer" class="space-y-2">
+            <!-- Preset buttons will be dynamically injected here -->
+          </div>
+        </div>
+      </section>
+
+      <!-- TODAY'S LOGGED MEALS FEED (GROUPED BY MEAL SLOT) -->
       <section class="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
         <div class="flex items-center justify-between mb-3">
           <div class="flex items-center space-x-2">
@@ -567,15 +600,15 @@
         </div>
 
         <!-- Meals List -->
-        <div id="loggedMealsList" class="space-y-2">
-          <!-- Logged items inserted here -->
+        <div id="loggedMealsList" class="space-y-3">
+          <!-- Grouped slot cards inserted here -->
         </div>
 
         <!-- Empty state placeholder -->
         <div id="noMealsPlaceholder" class="text-center py-6 text-slate-500 font-mono text-xs hidden">
           <i data-lucide="coffee" class="w-6 h-6 mx-auto mb-1 text-slate-600"></i>
           <div>No nutrition logged for this date.</div>
-          <div class="text-[10px] text-slate-600 mt-0.5">Tap a preset above or run JARVIS AI Vision</div>
+          <div class="text-[10px] text-slate-600 mt-0.5">Use Quick Macro Logger above or Photo AI</div>
         </div>
       </section>
 
@@ -937,6 +970,18 @@
             </div>
           </div>
 
+          <!-- Meal Type Selector -->
+          <div>
+            <label for="aiModalMealSlot" class="block text-[10px] text-slate-400 uppercase mb-1">Meal Type</label>
+            <select id="aiModalMealSlot" class="w-full bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-lg px-2.5 py-2 text-xs text-cyan-300 font-semibold focus:outline-none transition">
+              <option value="Breakfast">Breakfast</option>
+              <option value="Morning Snack">Morning Snack</option>
+              <option value="Lunch">Lunch</option>
+              <option value="Evening Snack">Evening Snack</option>
+              <option value="Dinner">Dinner</option>
+            </select>
+          </div>
+
           <!-- Text Description Input -->
           <div>
             <label class="block text-[10px] text-slate-400 uppercase mb-1">Description / Ingredients Notes (Optional or Standalone)</label>
@@ -1056,6 +1101,76 @@
 
 
     <!-- ================================================================= -->
+    <!-- MODAL: EDIT LOGGED MEAL -->
+    <!-- ================================================================= -->
+    <div id="editMealModal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 hidden">
+      <div class="bg-slate-900 border border-cyan-500/40 rounded-t-2xl sm:rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[90vh] font-mono">
+        <div class="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950">
+          <div class="flex items-center space-x-2 text-cyan-400">
+            <i data-lucide="pencil" class="w-4 h-4"></i>
+            <h3 class="text-xs font-bold uppercase tracking-wider">Edit Logged Meal</h3>
+          </div>
+          <button type="button" id="closeEditMealBtn" class="text-slate-400 hover:text-white p-1">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <form id="editMealForm" class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="editMealDate" class="block text-[10px] text-slate-400 uppercase mb-1">Date</label>
+              <input type="date" id="editMealDate" required class="w-full bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-lg px-2.5 py-1.5 text-xs text-cyan-300 font-semibold focus:outline-none">
+            </div>
+            <div>
+              <label for="editMealSlot" class="block text-[10px] text-slate-400 uppercase mb-1">Meal Type</label>
+              <select id="editMealSlot" class="w-full bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-lg px-2.5 py-1.5 text-xs text-cyan-300 font-semibold focus:outline-none">
+                <option value="Breakfast">Breakfast</option>
+                <option value="Morning Snack">Morning Snack</option>
+                <option value="Lunch">Lunch</option>
+                <option value="Evening Snack">Evening Snack</option>
+                <option value="Dinner">Dinner</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label for="editMealName" class="block text-[10px] text-slate-400 uppercase mb-1">Meal Name</label>
+            <input type="text" id="editMealName" required class="w-full bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-semibold focus:outline-none">
+          </div>
+
+          <div class="grid grid-cols-4 gap-2">
+            <div>
+              <label for="editMealKcal" class="block text-[10px] text-slate-400 mb-0.5 text-center">Kcal</label>
+              <input type="number" id="editMealKcal" required class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1.5 text-cyan-300 text-center font-bold focus:outline-none focus:border-cyan-400">
+            </div>
+            <div>
+              <label for="editMealProtein" class="block text-[10px] text-sky-400 mb-0.5 text-center">Prot (g)</label>
+              <input type="number" step="0.1" id="editMealProtein" required class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1.5 text-sky-300 text-center font-bold focus:outline-none focus:border-sky-400">
+            </div>
+            <div>
+              <label for="editMealCarbs" class="block text-[10px] text-emerald-400 mb-0.5 text-center">Carb (g)</label>
+              <input type="number" step="0.1" id="editMealCarbs" required class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1.5 text-emerald-300 text-center font-bold focus:outline-none focus:border-emerald-400">
+            </div>
+            <div>
+              <label for="editMealFat" class="block text-[10px] text-amber-400 mb-0.5 text-center">Fat (g)</label>
+              <input type="number" step="0.1" id="editMealFat" required class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1.5 text-amber-300 text-center font-bold focus:outline-none focus:border-amber-400">
+            </div>
+          </div>
+
+          <div class="flex items-center space-x-2 pt-2">
+            <button type="button" id="cancelEditMealBtn" class="flex-1 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition">
+              Cancel
+            </button>
+            <button type="submit" id="saveEditMealBtn" class="flex-1 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold uppercase tracking-wider text-xs transition shadow-glow-cyan">
+              Save Changes
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+
+    <!-- ================================================================= -->
     <!-- FLOATING TOAST NOTIFICATION -->
     <!-- ================================================================= -->
     <div id="toastNotification" class="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-slate-900/95 border border-cyan-500/50 shadow-glow-cyan text-xs font-mono text-cyan-300 flex items-center space-x-2 transition-all duration-300 pointer-events-none opacity-0 -translate-y-4">
@@ -1066,7 +1181,7 @@
   </div> <!-- End #app -->
 
   <!-- Application Logic -->
-  <script src="app.js?v=2.7"></script>
+  <script src="app.js?v=2.8"></script>
 
   <!-- Service Worker Registration -->
   <script>

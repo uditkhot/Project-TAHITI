@@ -129,6 +129,7 @@
       geminiApiKey: '',
       geminiModel: 'gemini-2.5-flash',
       gasWebhookUrl: '',
+      frequentMealsExpanded: false,
       targets: { ...DEFAULT_TARGETS },
       presets: JSON.parse(JSON.stringify(DEFAULT_PRESETS)),
       exercises: JSON.parse(JSON.stringify(DEFAULT_EXERCISES))
@@ -136,7 +137,21 @@
     days: {}
   };
 
+  const MEAL_SLOTS = [
+    { id: 'Breakfast', label: 'Breakfast', short: 'Breakfast', icon: 'sunrise' },
+    { id: 'Morning Snack', label: 'Morning Snack', short: 'AM Snack', icon: 'coffee' },
+    { id: 'Lunch', label: 'Lunch', short: 'Lunch', icon: 'sun' },
+    { id: 'Evening Snack', label: 'Evening Snack', short: 'PM Snack', icon: 'cookie' },
+    { id: 'Dinner', label: 'Dinner', short: 'Dinner', icon: 'moon' }
+  ];
+  const MEAL_SLOT_ORDER = MEAL_SLOTS.reduce((acc, s, idx) => {
+    acc[s.id] = idx;
+    return acc;
+  }, {});
+
   let activeDate = getTodayDateString();
+  let selectedMealSlot = getDefaultMealSlot();
+  let editingMealContext = null;
   let aiImageBase64 = null;
   let aiImageMime = null;
   let activeQueuedMealId = null;
@@ -149,12 +164,49 @@
 
   // --- HELPER UTILITIES ---
 
-  function getTodayDateString() {
+  function getOffsetDateString(offsetDays = 0) {
     const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
     const year = d.getFullYear();
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
+  }
+
+  function getTodayDateString() {
+    return getOffsetDateString(0);
+  }
+
+  function getDefaultMealSlot() {
+    const hour = new Date().getHours();
+    if (hour < 11) return 'Breakfast';
+    if (hour < 13) return 'Morning Snack';
+    if (hour < 16) return 'Lunch';
+    if (hour < 19) return 'Evening Snack';
+    return 'Dinner';
+  }
+
+  function normalizeMealSlot(rawValue) {
+    if (!rawValue || typeof rawValue !== 'string') return null;
+    const cleaned = rawValue.trim().toLowerCase();
+    if (!cleaned) return null;
+    if (cleaned === 'breakfast') return 'Breakfast';
+    if (cleaned === 'morning snack' || cleaned === 'am snack' || cleaned === 'mid-morning snack') return 'Morning Snack';
+    if (cleaned === 'lunch') return 'Lunch';
+    if (cleaned === 'evening snack' || cleaned === 'pm snack' || cleaned === 'snack') return 'Evening Snack';
+    if (cleaned === 'dinner') return 'Dinner';
+    return null;
+  }
+
+  function getMealSlot(meal) {
+    if (!meal) return 'Other';
+    return normalizeMealSlot(meal.mealType) || normalizeMealSlot(meal.time) || 'Other';
+  }
+
+  function getMealSlotLabel(meal) {
+    const slot = getMealSlot(meal);
+    if (slot !== 'Other') return slot;
+    return meal?.time || '12:00 PM';
   }
 
   function formatTimeNow() {
@@ -700,8 +752,62 @@
     }
   }
 
-  // 4. Tab 2: Clockwork Nutrition (Presets & Feed)
+  // 4. Tab 2: Clockwork Nutrition (Quick Logger, Meal Slots & Feed)
+  function setActiveMealSlot(slotName) {
+    selectedMealSlot = normalizeMealSlot(slotName) || getDefaultMealSlot();
+    renderQuickMealSlotSelector();
+  }
+
+  function renderQuickMealSlotSelector() {
+    document.querySelectorAll('.quick-meal-slot-btn').forEach((btn) => {
+      const slot = btn.getAttribute('data-slot');
+      const isActive = slot === selectedMealSlot;
+      btn.className = isActive
+        ? 'quick-meal-slot-btn py-1.5 px-1 rounded-lg border border-cyan-400 bg-cyan-950/90 text-cyan-200 transition text-center font-bold truncate shadow-glow-cyan-sm'
+        : 'quick-meal-slot-btn py-1.5 px-1 rounded-lg border border-slate-800 bg-slate-950/80 text-slate-400 hover:text-slate-200 hover:border-slate-700 transition text-center font-semibold truncate';
+    });
+
+    const submitText = document.getElementById('quickMacroSubmitText');
+    if (submitText) submitText.textContent = `Log to ${selectedMealSlot}`;
+
+    const targetSlotEl = document.getElementById('frequentMealsTargetSlot');
+    if (targetSlotEl) targetSlotEl.textContent = selectedMealSlot;
+  }
+
+  function renderNutritionDateControls() {
+    const today = getTodayDateString();
+    const yesterday = getOffsetDateString(-1);
+    const todayBtn = document.getElementById('nutritionDateTodayBtn');
+    const yesterdayBtn = document.getElementById('nutritionDateYesterdayBtn');
+    const alertEl = document.getElementById('nutritionDateAlert');
+    const alertTextEl = document.getElementById('nutritionDateAlertText');
+
+    if (todayBtn) {
+      todayBtn.className = activeDate === today
+        ? 'px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/40 transition font-bold'
+        : 'px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition font-bold';
+    }
+    if (yesterdayBtn) {
+      yesterdayBtn.className = activeDate === yesterday
+        ? 'px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-500/40 transition font-bold'
+        : 'px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition font-bold';
+    }
+
+    if (alertEl && alertTextEl) {
+      if (activeDate === today) {
+        alertEl.classList.add('hidden');
+      } else {
+        alertTextEl.textContent = activeDate === yesterday
+          ? `Logging for Yesterday (${yesterday})`
+          : `Logging for ${activeDate}`;
+        alertEl.classList.remove('hidden');
+      }
+    }
+  }
+
   function renderTabNutrition() {
+    renderNutritionDateControls();
+    renderQuickMealSlotSelector();
     renderPresetsList();
     renderPendingAiQueue();
     renderLoggedMealsFeed();
@@ -722,7 +828,9 @@
         if (!rawName) return;
 
         const normKey = rawName.toLowerCase();
-        const mealTimestamp = dateKey + ' ' + (meal.time || '00:00');
+        const slot = getMealSlot(meal);
+        const slotRank = slot in MEAL_SLOT_ORDER ? `0${MEAL_SLOT_ORDER[slot]}` : `9-${meal.time || '00:00'}`;
+        const mealTimestamp = `${dateKey} ${slotRank}`;
 
         if (!mealMap.has(normKey)) {
           mealMap.set(normKey, {
@@ -759,9 +867,23 @@
 
   function renderPresetsList() {
     const container = document.getElementById('presetsContainer');
-    if (!container) return;
+    const bodyEl = document.getElementById('frequentMealsBody');
+    const chevronEl = document.getElementById('frequentMealsChevron');
+    const countBadge = document.getElementById('frequentMealsCountBadge');
+    const isExpanded = Boolean(state.settings?.frequentMealsExpanded);
 
     const frequentMeals = getFrequentMeals(6);
+    if (countBadge) {
+      countBadge.textContent = `${frequentMeals.length} saved`;
+    }
+    if (bodyEl) {
+      bodyEl.classList.toggle('hidden', !isExpanded);
+    }
+    if (chevronEl) {
+      chevronEl.classList.toggle('rotate-180', isExpanded);
+    }
+
+    if (!container) return;
     container.innerHTML = '';
 
     if (frequentMeals.length === 0) {
@@ -772,7 +894,7 @@
             <span class="font-bold text-slate-300">No Frequently Logged Meals Yet</span>
           </div>
           <p class="text-[10px] text-slate-500 leading-relaxed max-w-sm mx-auto">
-            Log your meals via the Quick Macro Logger or Photo AI below. Your most frequent meals will appear here automatically for 1-tap re-logging!
+            Log your meals via the Quick Macro Logger or Photo AI above. Your most frequent meals will appear here automatically for 1-tap re-logging!
           </p>
         </div>
       `;
@@ -820,9 +942,11 @@
 
   function logFrequentMeal(meal) {
     const day = ensureDay(activeDate);
+    const slot = selectedMealSlot || getDefaultMealSlot();
     const newMeal = {
       id: 'frequent-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
-      time: formatTimeNow(),
+      time: slot,
+      mealType: slot,
       name: meal.name,
       kcal: Number(meal.kcal || 0),
       protein: Number(meal.protein || 0),
@@ -836,11 +960,24 @@
     renderTopHUD();
     renderLoggedMealsFeed();
     renderPresetsList();
-    showToast(`Logged: ${meal.name.split(' - ')[0]} (+${meal.protein}g P)`, 'check-circle');
+    showToast(`Logged to ${slot}: ${meal.name.split(' - ')[0]} (+${meal.protein}g P)`, 'check-circle');
   }
 
   function logPresetMeal(preset) {
     logFrequentMeal(preset);
+  }
+
+  function getMealSourceBadgeHtml(source) {
+    if (source === 'ai') {
+      return '<span class="text-[9px] font-mono px-1 rounded bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-500/30">AI VISION</span>';
+    }
+    if (source === 'frequent') {
+      return '<span class="text-[9px] font-mono px-1 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/30">FREQUENT</span>';
+    }
+    if (source === 'preset') {
+      return '<span class="text-[9px] font-mono px-1 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/30">PRESET</span>';
+    }
+    return '<span class="text-[9px] font-mono px-1 rounded bg-slate-800 text-slate-300">CUSTOM</span>';
   }
 
   function renderLoggedMealsFeed() {
@@ -861,46 +998,190 @@
     if (placeholder) placeholder.classList.add('hidden');
     if (countBadge) countBadge.textContent = `${day.meals.length} item${day.meals.length > 1 ? 's' : ''}`;
 
-    day.meals.forEach((meal, idx) => {
-      const itemEl = document.createElement('div');
-      itemEl.className = 'p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 flex items-center justify-between group';
+    const grouped = new Map();
+    MEAL_SLOTS.forEach((slotObj) => grouped.set(slotObj.id, []));
+    grouped.set('Other', []);
 
-      const sourceBadge = meal.source === 'ai' 
-        ? '<span class="text-[9px] font-mono px-1 rounded bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-500/30">AI VISION</span>'
-        : meal.source === 'preset'
-        ? '<span class="text-[9px] font-mono px-1 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/30">PRESET</span>'
-        : '<span class="text-[9px] font-mono px-1 rounded bg-slate-800 text-slate-300">CUSTOM</span>';
+    day.meals.forEach((meal) => {
+      const slot = getMealSlot(meal);
+      if (!grouped.has(slot)) grouped.set(slot, []);
+      grouped.get(slot).push(meal);
+    });
 
-      itemEl.innerHTML = `
-        <div class="flex-1 mr-2">
-          <div class="flex items-center space-x-1.5 mb-1">
-            <span class="text-[10px] font-mono text-slate-400">${escapeHtml(meal.time || '12:00 PM')}</span>
-            ${sourceBadge}
-            <span class="text-xs font-semibold text-slate-200 line-clamp-1">${escapeHtml(meal.name)}</span>
-          </div>
-          <div class="flex items-center space-x-2 text-[10px] font-mono">
-            <span class="text-cyan-400 font-bold">${meal.kcal} kcal</span>
-            <span class="text-slate-600">&bull;</span>
-            <span class="text-sky-300 font-semibold">${meal.protein}g P</span>
-            <span class="text-slate-600">&bull;</span>
-            <span class="text-emerald-300">${meal.carbs}g C</span>
-            <span class="text-slate-600">&bull;</span>
-            <span class="text-amber-300">${meal.fat}g F</span>
-          </div>
-        </div>
-        <button type="button" class="delete-meal-btn text-slate-500 hover:text-rose-400 p-1.5 rounded hover:bg-slate-900 transition" data-id="${meal.id}" title="Delete meal">
-          <i data-lucide="trash-2" class="w-4 h-4"></i>
-        </button>
-      `;
+    const renderGroups = [
+      ...MEAL_SLOTS.map((s) => ({ id: s.id, label: s.label, icon: s.icon, isStandard: true })),
+      { id: 'Other', label: 'Other / Timed', icon: 'clock', isStandard: false }
+    ];
 
-      itemEl.querySelector('.delete-meal-btn').addEventListener('click', () => {
-        deleteMeal(meal.id);
+    renderGroups.forEach((groupMeta) => {
+      const mealsInGroup = grouped.get(groupMeta.id) || [];
+      if (mealsInGroup.length === 0) return;
+
+      let slotKcal = 0;
+      let slotProtein = 0;
+      mealsInGroup.forEach((m) => {
+        slotKcal += Number(m.kcal || 0);
+        slotProtein += Number(m.protein || 0);
       });
 
-      list.appendChild(itemEl);
+      const groupEl = document.createElement('div');
+      groupEl.className = 'rounded-xl bg-slate-950/70 border border-slate-800/90 overflow-hidden';
+
+      const quickAddBtnHtml = groupMeta.isStandard
+        ? `<button type="button" class="slot-quick-add-btn p-1 rounded bg-slate-900 hover:bg-cyan-950 border border-slate-700 hover:border-cyan-500/40 text-slate-400 hover:text-cyan-300 transition" data-slot="${escapeHtml(groupMeta.id)}" title="Add to ${escapeHtml(groupMeta.label)}">
+             <i data-lucide="plus" class="w-3 h-3"></i>
+           </button>`
+        : '';
+
+      groupEl.innerHTML = `
+        <div class="px-3 py-2 bg-slate-900/80 border-b border-slate-800/80 flex items-center justify-between gap-2">
+          <div class="flex items-center space-x-2">
+            <i data-lucide="${groupMeta.icon}" class="w-3.5 h-3.5 text-cyan-400"></i>
+            <span class="text-[11px] font-mono font-bold text-slate-200 uppercase tracking-wide">${escapeHtml(groupMeta.label)}</span>
+            <span class="text-[10px] font-mono text-slate-500">(${mealsInGroup.length})</span>
+          </div>
+          <div class="flex items-center space-x-2">
+            <span class="text-[10px] font-mono text-slate-300">
+              <span class="text-cyan-400 font-bold">${Math.round(slotKcal)}</span> kcal &bull; <span class="text-sky-300 font-semibold">${Math.round(slotProtein)}g P</span>
+            </span>
+            ${quickAddBtnHtml}
+          </div>
+        </div>
+        <div class="slot-meals-container divide-y divide-slate-800/60"></div>
+      `;
+
+      groupEl.querySelector('.slot-quick-add-btn')?.addEventListener('click', () => {
+        setActiveMealSlot(groupMeta.id);
+        const nameInput = document.getElementById('quickMacroName');
+        if (nameInput) {
+          nameInput.focus();
+          nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
+
+      const itemsContainer = groupEl.querySelector('.slot-meals-container');
+      mealsInGroup.forEach((meal) => {
+        const itemEl = document.createElement('div');
+        itemEl.className = 'p-2.5 flex items-center justify-between gap-2 hover:bg-slate-900/40 transition';
+
+        const legacyTimeBadge = (!groupMeta.isStandard && meal.time)
+          ? `<span class="text-[10px] font-mono text-slate-400">${escapeHtml(meal.time)}</span>`
+          : '';
+
+        itemEl.innerHTML = `
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center space-x-1.5 mb-1 flex-wrap gap-y-0.5">
+              ${legacyTimeBadge}
+              ${getMealSourceBadgeHtml(meal.source)}
+              <span class="text-xs font-semibold text-slate-200 line-clamp-1">${escapeHtml(meal.name)}</span>
+            </div>
+            <div class="flex items-center space-x-2 text-[10px] font-mono">
+              <span class="text-cyan-400 font-bold">${Math.round(Number(meal.kcal || 0))} kcal</span>
+              <span class="text-slate-600">&bull;</span>
+              <span class="text-sky-300 font-semibold">${Math.round(Number(meal.protein || 0))}g P</span>
+              <span class="text-slate-600">&bull;</span>
+              <span class="text-emerald-300">${Math.round(Number(meal.carbs || 0))}g C</span>
+              <span class="text-slate-600">&bull;</span>
+              <span class="text-amber-300">${Math.round(Number(meal.fat || 0))}g F</span>
+            </div>
+          </div>
+          <div class="flex items-center space-x-1 shrink-0">
+            <button type="button" class="edit-meal-btn text-slate-400 hover:text-cyan-300 p-1.5 rounded hover:bg-slate-900 transition" title="Edit meal">
+              <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+            </button>
+            <button type="button" class="delete-meal-btn text-slate-500 hover:text-rose-400 p-1.5 rounded hover:bg-slate-900 transition" title="Delete meal">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        `;
+
+        itemEl.querySelector('.edit-meal-btn')?.addEventListener('click', () => {
+          openEditMealModal(meal.id);
+        });
+        itemEl.querySelector('.delete-meal-btn')?.addEventListener('click', () => {
+          deleteMeal(meal.id);
+        });
+
+        itemsContainer.appendChild(itemEl);
+      });
+
+      list.appendChild(groupEl);
     });
 
     if (window.lucide) lucide.createIcons();
+  }
+
+  function openEditMealModal(mealId) {
+    const day = ensureDay(activeDate);
+    const meal = day.meals.find((m) => m.id === mealId);
+    if (!meal) return;
+
+    editingMealContext = { date: activeDate, mealId: meal.id };
+    document.getElementById('editMealDate').value = activeDate;
+    document.getElementById('editMealSlot').value = normalizeMealSlot(meal.mealType || meal.time) || getDefaultMealSlot();
+    document.getElementById('editMealName').value = meal.name || '';
+    document.getElementById('editMealKcal').value = Math.round(Number(meal.kcal || 0));
+    document.getElementById('editMealProtein').value = Number(meal.protein || 0);
+    document.getElementById('editMealCarbs').value = Number(meal.carbs || 0);
+    document.getElementById('editMealFat').value = Number(meal.fat || 0);
+
+    document.getElementById('editMealModal')?.classList.remove('hidden');
+    if (window.lucide) lucide.createIcons();
+  }
+
+  function closeEditMealModal() {
+    editingMealContext = null;
+    document.getElementById('editMealModal')?.classList.add('hidden');
+  }
+
+  function saveEditedMeal() {
+    if (!editingMealContext) return;
+    const { date: origDate, mealId } = editingMealContext;
+    const origDay = ensureDay(origDate);
+    const idx = origDay.meals.findIndex((m) => m.id === mealId);
+    if (idx === -1) {
+      closeEditMealModal();
+      return;
+    }
+
+    const newDate = document.getElementById('editMealDate').value || origDate;
+    const newSlot = normalizeMealSlot(document.getElementById('editMealSlot').value) || getDefaultMealSlot();
+    const newName = document.getElementById('editMealName').value.trim();
+    if (!newName) return;
+
+    const updatedMeal = {
+      ...origDay.meals[idx],
+      name: newName,
+      time: newSlot,
+      mealType: newSlot,
+      kcal: Number(document.getElementById('editMealKcal').value || 0),
+      protein: Number(document.getElementById('editMealProtein').value || 0),
+      carbs: Number(document.getElementById('editMealCarbs').value || 0),
+      fat: Number(document.getElementById('editMealFat').value || 0)
+    };
+
+    if (newDate === origDate) {
+      origDay.meals[idx] = updatedMeal;
+    } else {
+      origDay.meals.splice(idx, 1);
+      origDay.synced = false;
+      origDay.lastModified = new Date().toISOString();
+
+      const targetDay = ensureDay(newDate);
+      targetDay.meals.push(updatedMeal);
+      targetDay.synced = false;
+      targetDay.lastModified = new Date().toISOString();
+    }
+
+    saveState();
+    closeEditMealModal();
+    renderTopHUD();
+    renderLoggedMealsFeed();
+    renderPresetsList();
+    showToast(
+      newDate === origDate ? `Updated: ${newName} (${newSlot})` : `Moved to ${newDate} (${newSlot})`,
+      'check-circle'
+    );
   }
 
   function deleteMeal(mealId) {
@@ -1478,11 +1759,11 @@
     });
 
     const avgWeight = weightCount > 0 ? (totalWeight / weightCount).toFixed(1) : 'N/A';
-    const avgSteps = stepsCount > 0 ? Math.round(totalSteps / 7) : 0;
-    const avgKcal = daysWithMeals > 0 ? Math.round(totalKcal / 7) : 0;
-    const avgProtein = daysWithMeals > 0 ? Math.round(totalProtein / 7) : 0;
-    const avgCarbs = daysWithMeals > 0 ? Math.round(totalCarbs / 7) : 0;
-    const avgFat = daysWithMeals > 0 ? Math.round(totalFat / 7) : 0;
+    const avgSteps = stepsCount > 0 ? Math.round(totalSteps / stepsCount) : 0;
+    const avgKcal = daysWithMeals > 0 ? Math.round(totalKcal / daysWithMeals) : 0;
+    const avgProtein = daysWithMeals > 0 ? Math.round(totalProtein / daysWithMeals) : 0;
+    const avgCarbs = daysWithMeals > 0 ? Math.round(totalCarbs / daysWithMeals) : 0;
+    const avgFat = daysWithMeals > 0 ? Math.round(totalFat / daysWithMeals) : 0;
 
     const targets = state.settings.targets || DEFAULT_TARGETS;
 
@@ -1495,7 +1776,7 @@
 
 ## 1. 7-Day Macro Averages vs Targets
 - **Target:** ${targets.calories} kcal | ${targets.protein}g Protein | ${targets.carbs}g Carbs | ${targets.fat}g Fat | ${targets.steps} Steps
-- **Actual (7d Avg):** ${avgKcal} kcal | ${avgProtein}g Protein | ${avgCarbs}g Carbs | ${avgFat}g Fat | ${avgSteps} Steps
+- **Actual (${daysWithMeals}/7d Avg):** ${avgKcal} kcal | ${avgProtein}g Protein | ${avgCarbs}g Carbs | ${avgFat}g Fat | ${avgSteps} Steps (${stepsCount}/7d)
 - **Caloric Delta:** ${avgKcal - targets.calories > 0 ? '+' : ''}${avgKcal - targets.calories} kcal/day
 - **Protein Delta:** ${avgProtein - targets.protein > 0 ? '+' : ''}${avgProtein - targets.protein} g/day
 
@@ -1822,7 +2103,7 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
     const queuedBanner = document.getElementById('aiQueuedContextBanner');
     if (queuedBanner) {
       if (queuedItem) {
-        queuedBanner.textContent = `Queued Snapshot: ${queuedItem.date} • ${queuedItem.time}`;
+        queuedBanner.textContent = `Queued Snapshot: ${queuedItem.date} • ${getMealSlotLabel(queuedItem)}`;
         queuedBanner.classList.remove('hidden');
       } else {
         queuedBanner.textContent = '';
@@ -1932,7 +2213,7 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
           ${thumbHtml}
           <div class="flex-1 min-w-0 space-y-1">
             <div class="flex items-center justify-between gap-1">
-              <span class="text-[10px] font-mono text-slate-400">${escapeHtml(item.date)} &bull; ${escapeHtml(item.time)}</span>
+              <span class="text-[10px] font-mono text-slate-400">${escapeHtml(item.date)} &bull; ${escapeHtml(getMealSlotLabel(item))}</span>
               ${statusBadge}
             </div>
             <div class="text-xs font-semibold text-slate-200 line-clamp-1">${titleText}</div>
@@ -1963,6 +2244,7 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
     const targetDate = item.date || activeDate;
     const day = ensureDay(targetDate);
     const mealName = (vals.name || 'AI Analyzed Meal').trim();
+    const slot = normalizeMealSlot(vals.mealType || item.mealType || item.time) || selectedMealSlot || getDefaultMealSlot();
     const kcal = Math.round(Number(vals.kcal || 0));
     const protein = Math.round(Number(vals.protein || 0));
     const carbs = Math.round(Number(vals.carbs || 0));
@@ -1970,7 +2252,8 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
 
     day.meals.push({
       id: 'ai-' + Date.now(),
-      time: item.time || formatTimeNow(),
+      time: slot,
+      mealType: slot,
       name: mealName,
       kcal,
       protein,
@@ -1980,17 +2263,25 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
     });
 
     await deleteQueuedMeal(item.id);
+    if (state.days[targetDate]) {
+      state.days[targetDate].synced = false;
+      state.days[targetDate].lastModified = new Date().toISOString();
+    }
     saveState();
     renderTopHUD();
     renderLoggedMealsFeed();
     renderPresetsList();
     renderPendingAiQueue();
-    showToast(`Logged (${targetDate} ${item.time}): ${mealName}`, 'sparkles');
+    showToast(`Logged (${targetDate} • ${slot}): ${mealName}`, 'sparkles');
   }
 
   function openQueuedMealInModal(item) {
     resetAiModalInputs();
     activeQueuedMealId = item.id;
+    const aiSlotSelect = document.getElementById('aiModalMealSlot');
+    if (aiSlotSelect) {
+      aiSlotSelect.value = normalizeMealSlot(item.mealType || item.time) || selectedMealSlot || getDefaultMealSlot();
+    }
 
     if (item.imageBase64) {
       aiImageBase64 = item.imageBase64;
@@ -2137,10 +2428,13 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
         alert(`JARVIS AI Key/Request Error: ${err.message}\n\nPlease verify your Gemini API key in Settings.`);
       } else {
         // Auto-queue immediately so the user can eat hot food without retrying
+        const queuedSlot = normalizeMealSlot(document.getElementById('aiModalMealSlot')?.value) || selectedMealSlot || getDefaultMealSlot();
         if (activeQueuedMealId) {
           const all = await getAllQueuedMeals();
           const existing = all.find((x) => x.id === activeQueuedMealId);
           if (existing) {
+            existing.mealType = queuedSlot;
+            existing.time = queuedSlot;
             existing.status = 'pending';
             existing.attempts = (existing.attempts || 0) + 1;
             existing.lastAttemptAt = Date.now();
@@ -2151,7 +2445,8 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
           const newQueued = {
             id: 'pq-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
             date: activeDate,
-            time: formatTimeNow(),
+            time: queuedSlot,
+            mealType: queuedSlot,
             createdAt: new Date().toISOString(),
             imageBase64: aiImageBase64 || null,
             imageMime: aiImageMime || 'image/jpeg',
@@ -2750,9 +3045,38 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       });
     }
 
-    // 5. Tab 2: Modals & Manual Meal
+    // 5. Tab 2: Nutrition Quick Logger, Meal Slots, Frequent Meals & AI Modal
+    document.getElementById('nutritionDateTodayBtn')?.addEventListener('click', () => {
+      activeDate = getTodayDateString();
+      refreshAllUI();
+    });
+    document.getElementById('nutritionDateYesterdayBtn')?.addEventListener('click', () => {
+      activeDate = getOffsetDateString(-1);
+      refreshAllUI();
+    });
+    document.getElementById('nutritionBackToTodayBtn')?.addEventListener('click', () => {
+      activeDate = getTodayDateString();
+      refreshAllUI();
+    });
+
+    document.querySelectorAll('.quick-meal-slot-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setActiveMealSlot(btn.getAttribute('data-slot'));
+      });
+    });
+
+    document.getElementById('toggleFrequentMealsBtn')?.addEventListener('click', () => {
+      state.settings.frequentMealsExpanded = !state.settings.frequentMealsExpanded;
+      saveState(null);
+      renderPresetsList();
+    });
+
     document.getElementById('openAiModalBtn')?.addEventListener('click', () => {
       resetAiModalInputs();
+      const aiSlotSelect = document.getElementById('aiModalMealSlot');
+      if (aiSlotSelect) {
+        aiSlotSelect.value = selectedMealSlot || getDefaultMealSlot();
+      }
       document.getElementById('aiVisionModal').classList.remove('hidden');
     });
     document.getElementById('closeAiModalBtn')?.addEventListener('click', () => {
@@ -2761,6 +3085,14 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     });
     document.getElementById('retryAllPendingAiBtn')?.addEventListener('click', () => {
       processPendingAiQueue(true);
+    });
+
+    // Edit Meal Modal bindings
+    document.getElementById('closeEditMealBtn')?.addEventListener('click', closeEditMealModal);
+    document.getElementById('cancelEditMealBtn')?.addEventListener('click', closeEditMealModal);
+    document.getElementById('editMealForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      saveEditedMeal();
     });
 
     // Inline AI Estimate Button
@@ -2776,13 +3108,15 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       const protein = Number(document.getElementById('quickMacroProtein').value || 0);
       const carbs = Number(document.getElementById('quickMacroCarbs').value || 0);
       const fat = Number(document.getElementById('quickMacroFat').value || 0);
+      const slot = selectedMealSlot || getDefaultMealSlot();
 
       if (!name) return;
 
       const day = ensureDay(activeDate);
       day.meals.push({
         id: 'manual-' + Date.now(),
-        time: formatTimeNow(),
+        time: slot,
+        mealType: slot,
         name: name,
         kcal: kcal,
         protein: protein,
@@ -2795,11 +3129,10 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       renderTopHUD();
       renderLoggedMealsFeed();
       renderPresetsList();
-      renderPresetsList();
 
       // Reset form
       document.getElementById('quickMacroForm').reset();
-      showToast(`Logged: ${name} (+${protein}g P)`, 'check-circle');
+      showToast(`Logged to ${slot}: ${name} (+${protein}g P)`, 'check-circle');
     });
 
     // AI Vision: Image Selection (Native <label for> triggers for Camera & Gallery/Files)
@@ -2852,12 +3185,13 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       const protein = Number(document.getElementById('aiResultProtein').value || 0);
       const carbs = Number(document.getElementById('aiResultCarbs').value || 0);
       const fat = Number(document.getElementById('aiResultFat').value || 0);
+      const slot = normalizeMealSlot(document.getElementById('aiModalMealSlot')?.value) || selectedMealSlot || getDefaultMealSlot();
 
       if (activeQueuedMealId) {
         const all = await getAllQueuedMeals();
         const queuedItem = all.find((x) => x.id === activeQueuedMealId);
         if (queuedItem) {
-          await commitQueuedMeal(queuedItem, { name, kcal, protein, carbs, fat });
+          await commitQueuedMeal(queuedItem, { name, kcal, protein, carbs, fat, mealType: slot });
           document.getElementById('aiVisionModal').classList.add('hidden');
           resetAiModalInputs();
           return;
@@ -2867,7 +3201,8 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       const day = ensureDay(activeDate);
       day.meals.push({
         id: 'ai-' + Date.now(),
-        time: formatTimeNow(),
+        time: slot,
+        mealType: slot,
         name: name,
         kcal: kcal,
         protein: protein,
@@ -2885,7 +3220,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       document.getElementById('aiVisionModal').classList.add('hidden');
       resetAiModalInputs();
 
-      showToast(`Logged AI Meal: ${name}`, 'sparkles');
+      showToast(`Logged AI Meal (${slot}): ${name}`, 'sparkles');
     });
 
     // 6. Tab 3: Split Selector Buttons
@@ -3067,6 +3402,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
             geminiApiKey: '',
             geminiModel: 'gemini-2.5-flash',
             gasWebhookUrl: '',
+            frequentMealsExpanded: false,
             targets: { ...DEFAULT_TARGETS },
             presets: JSON.parse(JSON.stringify(DEFAULT_PRESETS)),
             exercises: JSON.parse(JSON.stringify(DEFAULT_EXERCISES))
@@ -3133,7 +3469,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     });
     setInterval(() => processPendingAiQueue(false), 45000);
 
-    console.log('[TAHITI] Project TAHITI v2.7 Initialized.');
+    console.log('[TAHITI] Project TAHITI v2.8 Initialized.');
   });
 
 })();

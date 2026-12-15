@@ -1,11 +1,13 @@
+import os
 import re
 import json
 
 def audit_tahiti():
-    with open('D:/Antigravity/TAHITI-github/index.html', 'r', encoding='utf-8') as f:
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(base_dir, 'index.html'), 'r', encoding='utf-8') as f:
         html = f.read()
 
-    with open('D:/Antigravity/TAHITI-github/app.js', 'r', encoding='utf-8') as f:
+    with open(os.path.join(base_dir, 'app.js'), 'r', encoding='utf-8') as f:
         js = f.read()
 
     print("=== 1. AUDITING DOM ELEMENT IDS IN APP.JS VS INDEX.HTML ===")
