@@ -149,9 +149,75 @@
     return acc;
   }, {});
 
+  const EXERCISE_GUIDES = {
+    'Incline DB Press (30° Bench)': {
+      cue: 'Retract shoulders • Elbows ~45° • Lower to upper chest • Press smoothly without clanking.',
+      videoUrl: 'https://www.youtube.com/watch?v=OC7Qs_SAO2E'
+    },
+    'Wide-Grip Lat Pulldown (High Pulley)': {
+      cue: 'Chest tall • Pull elbows down to ribs • Pause at upper chest • Control the stretch up.',
+      videoUrl: 'https://www.youtube.com/watch?v=lueEJGjTuPQ'
+    },
+    'Seated Chest Press (Vertical Neutral Grip)': {
+      cue: 'Back glued to pad • Neutral wrists • Press to just short of lockout • Slow eccentric.',
+      videoUrl: 'https://www.youtube.com/watch?v=P8Hx90LdGH4'
+    },
+    'Standing DB Shoulder Press': {
+      cue: 'Glutes & abs braced • No lower-back arch • Press slightly forward of ears • Control down.',
+      videoUrl: 'https://www.youtube.com/watch?v=AZdAqB7kuII'
+    },
+    'Standing DB Lateral Raises': {
+      cue: 'Slight torso lean • Lead with elbows • Stop at shoulder height • Pause & lower slowly.',
+      videoUrl: 'https://www.youtube.com/watch?v=-hyAJdSFzT4'
+    },
+    'DB Bicep Curls': {
+      cue: 'Elbows pinned to ribs • No hip swing • Full squeeze at top • Lower all the way down.',
+      videoUrl: 'https://www.youtube.com/watch?v=ykJmrZ5v0Oo'
+    },
+    'Overhead DB Tricep Extension': {
+      cue: 'Elbows tucked close • Core braced • Deep stretch behind head • Extend fully overhead.',
+      videoUrl: 'https://www.youtube.com/watch?v=-Vyt2QdsR7E'
+    },
+    'Decline Bench Crunches (Foot Rollers)': {
+      cue: 'Curl spine up, don’t hip-hinge • Chin slightly tucked • Exhale at top • Slow return.',
+      videoUrl: 'https://www.youtube.com/watch?v=MW58ZQc7WOk'
+    },
+    'Seated Machine Leg Press': {
+      cue: 'Feet shoulder-width • Lower back flat on pad • Knees track toes • Don’t lock knees hard.',
+      videoUrl: 'https://www.youtube.com/watch?v=qCR9bN3G1t4'
+    },
+    'DB Romanian Deadlifts': {
+      cue: 'Soft knees • Push hips straight back • Flat spine • Stop mid-shin & drive hips forward.',
+      videoUrl: 'https://www.youtube.com/watch?v=hQgFixeXdZo'
+    },
+    'DB Goblet Squats': {
+      cue: 'DB close to chest • Chest proud • Sit between knees • Drive through full foot.',
+      videoUrl: 'https://www.youtube.com/watch?v=nfX7IFK9UNI'
+    },
+    'DB Reverse Lunges (Per Leg)': {
+      cue: 'Step straight back • Torso slightly forward • Back knee kisses near floor • Drive up through front heel.',
+      videoUrl: 'https://www.youtube.com/watch?v=Ir_Z4q7f6qY'
+    },
+    'RKC Floor Plank (Seconds)': {
+      cue: 'Tuck pelvis (posterior tilt) • Squeeze glutes & quads hard • Pull elbows toward toes • Breathe shallow.',
+      videoUrl: 'https://www.youtube.com/watch?v=zmybubRi1TU'
+    }
+  };
+
   let activeDate = getTodayDateString();
   let selectedMealSlot = getDefaultMealSlot();
   let editingMealContext = null;
+  let activeExerciseModalName = null;
+  let activeExerciseModalTopSet = null;
+  let exerciseTimer = {
+    mode: 'rest',
+    label: 'Rest Timer',
+    totalSec: 90,
+    remainingMs: 90000,
+    running: false,
+    endAt: 0,
+    intervalId: null
+  };
   let aiImageBase64 = null;
   let aiImageMime = null;
   let activeQueuedMealId = null;
@@ -461,6 +527,21 @@
     const datePicker = document.getElementById('datePicker');
     if (datePicker) {
       datePicker.value = activeDate;
+    }
+    const todayBtn = document.getElementById('todayBtn');
+    if (todayBtn) {
+      const isToday = activeDate === getTodayDateString();
+      if (isToday) {
+        todayBtn.textContent = 'Today';
+        todayBtn.disabled = true;
+        todayBtn.title = 'Viewing today';
+        todayBtn.className = 'text-[10px] uppercase tracking-wider px-1.5 py-0.5 bg-slate-800/70 text-slate-400 border border-slate-700/60 rounded whitespace-nowrap cursor-default';
+      } else {
+        todayBtn.textContent = 'Jump to Today';
+        todayBtn.disabled = false;
+        todayBtn.title = 'Jump back to today';
+        todayBtn.className = 'text-[10px] uppercase tracking-wider px-1.5 py-0.5 bg-amber-950/90 hover:bg-amber-900/80 text-amber-300 border border-amber-500/40 rounded transition whitespace-nowrap active:scale-95';
+      }
     }
     updateSyncStatusUI();
   }
@@ -1227,7 +1308,303 @@
     return `Total: <span class="ex-vol-val text-cyan-300 font-semibold">${totalReps} reps</span>`;
   }
 
-  // 5. Tab 3: 10:15 AM Gym Logger (Progressive Overload & Planned vs Completed)
+  function normalizeExerciseEntry(day, exName, meta) {
+    if (!day.workouts.exercises[exName] || Array.isArray(day.workouts.exercises[exName])) {
+      const legacyArr = Array.isArray(day.workouts.exercises[exName]) ? day.workouts.exercises[exName] : [];
+      const first = legacyArr[0] || {};
+      day.workouts.exercises[exName] = {
+        weight: meta.hasWeight ? (first.weight !== undefined ? first.weight : '') : 0,
+        reps: first.reps !== undefined ? first.reps : '',
+        sets: legacyArr.length > 0 ? legacyArr.length : 3
+      };
+    } else if (!meta.hasWeight && (day.workouts.exercises[exName].weight === '' || day.workouts.exercises[exName].weight === undefined)) {
+      day.workouts.exercises[exName].weight = 0;
+    }
+    return day.workouts.exercises[exName];
+  }
+
+  function getExerciseVideoUrl(exName) {
+    const guide = EXERCISE_GUIDES[exName];
+    if (guide?.videoUrl) return guide.videoUrl;
+    const query = `${exName} proper form tutorial`;
+    return `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  }
+
+  function formatTimerClock(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function playTimerChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        [0, 0.22].forEach((offset, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(idx === 0 ? 740 : 980, now + offset);
+          gain.gain.setValueAtTime(0.001, now + offset);
+          gain.gain.exponentialRampToValueAtTime(0.18, now + offset + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.19);
+        });
+        setTimeout(() => ctx.close?.().catch(() => {}), 800);
+      }
+    } catch (e) {
+      // AudioContext may be blocked on some devices
+    }
+    try {
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    } catch (e) {
+      // Ignore vibration failures
+    }
+  }
+
+  function stopExerciseTimer() {
+    if (exerciseTimer.intervalId) {
+      clearInterval(exerciseTimer.intervalId);
+      exerciseTimer.intervalId = null;
+    }
+    exerciseTimer.running = false;
+  }
+
+  function renderExerciseTimerUI() {
+    const labelEl = document.getElementById('exerciseTimerLabel');
+    const displayEl = document.getElementById('exerciseTimerDisplay');
+    const barEl = document.getElementById('exerciseTimerBar');
+    const toggleBtnEl = document.getElementById('exerciseTimerToggleBtn');
+
+    if (labelEl) labelEl.textContent = exerciseTimer.label;
+    if (displayEl) {
+      displayEl.textContent = formatTimerClock(exerciseTimer.remainingMs);
+      displayEl.className = exerciseTimer.remainingMs <= 0
+        ? 'text-sm font-black text-emerald-400 tabular-nums tracking-wider'
+        : exerciseTimer.running
+          ? 'text-sm font-black text-amber-300 tabular-nums tracking-wider'
+          : 'text-sm font-black text-cyan-300 tabular-nums tracking-wider';
+    }
+    if (barEl) {
+      const totalMs = Math.max(1000, exerciseTimer.totalSec * 1000);
+      const pct = Math.max(0, Math.min(100, (exerciseTimer.remainingMs / totalMs) * 100));
+      barEl.style.width = `${pct}%`;
+      barEl.className = exerciseTimer.remainingMs <= 0
+        ? 'h-full bg-emerald-400 transition-all duration-150'
+        : exerciseTimer.running
+          ? 'h-full bg-amber-400 transition-all duration-150'
+          : 'h-full bg-cyan-400 transition-all duration-150';
+    }
+    if (toggleBtnEl) {
+      const btnState = exerciseTimer.running
+        ? 'pause'
+        : exerciseTimer.remainingMs <= 0
+          ? 'restart'
+          : 'start';
+      if (toggleBtnEl.getAttribute('data-state') !== btnState) {
+        toggleBtnEl.setAttribute('data-state', btnState);
+        const iconName = btnState === 'pause' ? 'pause' : btnState === 'restart' ? 'rotate-ccw' : 'play';
+        const btnText = btnState === 'pause' ? 'Pause' : btnState === 'restart' ? 'Restart' : 'Start';
+        toggleBtnEl.innerHTML = `<i data-lucide="${iconName}" class="w-3.5 h-3.5"></i><span>${btnText}</span>`;
+        if (window.lucide) lucide.createIcons();
+      }
+      toggleBtnEl.className = exerciseTimer.running
+        ? 'py-1.5 rounded-md bg-amber-950 hover:bg-amber-900 border border-amber-500/40 text-amber-300 font-bold text-[11px] uppercase flex items-center justify-center space-x-1 transition active:scale-95'
+        : 'py-1.5 rounded-md bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 font-bold text-[11px] uppercase flex items-center justify-center space-x-1 transition active:scale-95';
+    }
+  }
+
+  function configureExerciseTimer(sec, mode = 'rest', autoStart = false) {
+    stopExerciseTimer();
+    const cleanSec = Math.max(5, Math.round(Number(sec || 60)));
+    exerciseTimer.mode = mode;
+    exerciseTimer.label = mode === 'hold' ? 'Hold Timer' : 'Rest Timer';
+    exerciseTimer.totalSec = cleanSec;
+    exerciseTimer.remainingMs = cleanSec * 1000;
+    renderExerciseTimerUI();
+    if (autoStart) {
+      toggleExerciseTimer();
+    }
+  }
+
+  function toggleExerciseTimer() {
+    if (exerciseTimer.running) {
+      exerciseTimer.remainingMs = Math.max(0, exerciseTimer.endAt - Date.now());
+      stopExerciseTimer();
+      renderExerciseTimerUI();
+      return;
+    }
+
+    if (exerciseTimer.remainingMs <= 0) {
+      exerciseTimer.remainingMs = exerciseTimer.totalSec * 1000;
+    }
+
+    exerciseTimer.running = true;
+    exerciseTimer.endAt = Date.now() + exerciseTimer.remainingMs;
+    renderExerciseTimerUI();
+
+    exerciseTimer.intervalId = setInterval(() => {
+      const rem = exerciseTimer.endAt - Date.now();
+      if (rem <= 0) {
+        exerciseTimer.remainingMs = 0;
+        stopExerciseTimer();
+        renderExerciseTimerUI();
+        playTimerChime();
+        showToast(
+          exerciseTimer.mode === 'hold' ? 'Hold Complete!' : 'Rest Complete — Next Set!',
+          'timer'
+        );
+      } else {
+        exerciseTimer.remainingMs = rem;
+        renderExerciseTimerUI();
+      }
+    }, 150);
+  }
+
+  function renderExerciseTimerPresets(meta, exData) {
+    const container = document.getElementById('exerciseTimerPresets');
+    if (!container) return;
+    container.innerHTML = '';
+
+    const presets = [];
+    if (meta.isTimed) {
+      const loggedSec = Number(exData?.reps || 0);
+      if (loggedSec >= 5 && ![30, 45, 60].includes(loggedSec)) {
+        presets.push({ label: `Hold ${loggedSec}s`, sec: loggedSec, mode: 'hold' });
+      }
+      presets.push(
+        { label: 'Hold 30s', sec: 30, mode: 'hold' },
+        { label: 'Hold 45s', sec: 45, mode: 'hold' },
+        { label: 'Hold 60s', sec: 60, mode: 'hold' },
+        { label: 'Rest 60s', sec: 60, mode: 'rest' },
+        { label: 'Rest 90s', sec: 90, mode: 'rest' }
+      );
+    } else {
+      presets.push(
+        { label: 'Rest 60s', sec: 60, mode: 'rest' },
+        { label: 'Rest 90s', sec: 90, mode: 'rest' },
+        { label: 'Rest 120s', sec: 120, mode: 'rest' }
+      );
+    }
+
+    presets.forEach((p) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSelected = exerciseTimer.mode === p.mode && exerciseTimer.totalSec === p.sec;
+      btn.className = isSelected
+        ? 'px-2 py-1 rounded-md border border-cyan-400 bg-cyan-950/90 text-cyan-200 text-[10px] font-bold transition active:scale-95'
+        : 'px-2 py-1 rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 text-[10px] font-semibold transition active:scale-95';
+      btn.textContent = p.label;
+      btn.addEventListener('click', () => {
+        configureExerciseTimer(p.sec, p.mode, true);
+        renderExerciseTimerPresets(meta, exData);
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function openExerciseLogModal(exName) {
+    const day = ensureDay(activeDate);
+    const meta = getExerciseMeta(exName);
+    const exData = normalizeExerciseEntry(day, exName, meta);
+    const topSetInfo = getHistoricalTopSet(exName, activeDate);
+
+    activeExerciseModalName = exName;
+    activeExerciseModalTopSet = topSetInfo;
+
+    const titleEl = document.getElementById('exerciseModalTitle');
+    const videoLink = document.getElementById('exerciseModalVideoLink');
+    const cueBox = document.getElementById('exerciseModalCueBox');
+    const cueText = document.getElementById('exerciseModalCueText');
+    const lastBadge = document.getElementById('exerciseModalLastBadge');
+    const fillBtn = document.getElementById('exerciseModalFillLastBtn');
+    const inputsGrid = document.getElementById('exerciseModalInputsGrid');
+    const weightWrap = document.getElementById('exerciseModalWeightWrap');
+    const weightInput = document.getElementById('exerciseModalWeight');
+    const repsLabel = document.getElementById('exerciseModalRepsLabel');
+    const repsInput = document.getElementById('exerciseModalReps');
+    const setsInput = document.getElementById('exerciseModalSets');
+    const volEl = document.getElementById('exerciseModalVolume');
+    const finishBtn = document.getElementById('exerciseModalFinishBtn');
+
+    if (titleEl) titleEl.textContent = exName;
+    if (videoLink) videoLink.href = getExerciseVideoUrl(exName);
+
+    const guide = EXERCISE_GUIDES[exName];
+    if (cueBox && cueText) {
+      if (guide?.cue) {
+        cueText.textContent = guide.cue;
+        cueBox.classList.remove('hidden');
+      } else {
+        cueText.textContent = '';
+        cueBox.classList.add('hidden');
+      }
+    }
+
+    if (lastBadge && fillBtn) {
+      if (topSetInfo) {
+        const lastSummary = topSetInfo.weight > 0
+          ? `${topSetInfo.weight}kg × ${topSetInfo.reps}${meta.repUnit} (${topSetInfo.sets} sets)`
+          : `${topSetInfo.reps}${meta.repUnit} × ${topSetInfo.sets} sets`;
+        lastBadge.textContent = `Last: ${lastSummary}`;
+        lastBadge.className = 'text-[10px] px-2 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-500/30 font-semibold';
+        fillBtn.classList.remove('hidden');
+      } else {
+        lastBadge.textContent = 'Baseline / New';
+        lastBadge.className = 'text-[10px] px-2 py-0.5 rounded bg-slate-950 text-slate-500 border border-slate-800';
+        fillBtn.classList.add('hidden');
+      }
+    }
+
+    if (inputsGrid && weightWrap) {
+      if (meta.hasWeight) {
+        inputsGrid.className = 'grid grid-cols-3 gap-2 bg-slate-950/70 p-2.5 rounded-lg border border-slate-800';
+        weightWrap.classList.remove('hidden');
+      } else {
+        inputsGrid.className = 'grid grid-cols-2 gap-2 bg-slate-950/70 p-2.5 rounded-lg border border-slate-800';
+        weightWrap.classList.add('hidden');
+      }
+    }
+
+    if (weightInput) weightInput.value = meta.hasWeight && exData.weight !== '' ? exData.weight : '';
+    if (repsLabel) repsLabel.textContent = meta.repLabel;
+    if (repsInput) {
+      repsInput.placeholder = meta.repPlaceholder;
+      repsInput.value = exData.reps !== '' ? exData.reps : '';
+    }
+    if (setsInput) setsInput.value = exData.sets !== '' ? exData.sets : 3;
+    if (volEl) volEl.innerHTML = formatExerciseVolumeText(exData, meta);
+
+    const isDone = (day.workouts.finishedExercises || []).includes(exName);
+    if (finishBtn) {
+      finishBtn.querySelector('span').textContent = isDone ? 'Save Changes' : 'Finish Movement';
+    }
+
+    const defaultSec = meta.isTimed
+      ? (Number(exData.reps || 0) >= 5 ? Number(exData.reps) : (Number(topSetInfo?.reps || 0) >= 5 ? Number(topSetInfo.reps) : 30))
+      : 90;
+    configureExerciseTimer(defaultSec, meta.isTimed ? 'hold' : 'rest', false);
+    renderExerciseTimerPresets(meta, exData);
+
+    document.getElementById('exerciseLogModal')?.classList.remove('hidden');
+    if (window.lucide) lucide.createIcons();
+  }
+
+  function closeExerciseLogModal() {
+    stopExerciseTimer();
+    activeExerciseModalName = null;
+    activeExerciseModalTopSet = null;
+    document.getElementById('exerciseLogModal')?.classList.add('hidden');
+    renderTabGym();
+  }
+
+  // 5. Tab 3: 10:15 AM Gym Logger (HealthifyMe-style Compact List + Sheet)
   function renderTabGym() {
     const day = ensureDay(activeDate);
     const activeSplit = day.workouts.activeSplit || 'upper';
@@ -1260,171 +1637,32 @@
 
     let totalTonnage = 0;
 
-    // --- RENDER PLANNED EXERCISES ---
+    // --- RENDER PLANNED EXERCISES (Pure exercise name + '+' button) ---
     plannedList.forEach((exName) => {
       const meta = getExerciseMeta(exName);
-      const topSetInfo = getHistoricalTopSet(exName, activeDate);
-
-      // Normalize exercise data to { weight, reps, sets }
-      if (!day.workouts.exercises[exName] || Array.isArray(day.workouts.exercises[exName])) {
-        const legacyArr = Array.isArray(day.workouts.exercises[exName]) ? day.workouts.exercises[exName] : [];
-        const first = legacyArr[0] || {};
-        day.workouts.exercises[exName] = {
-          weight: meta.hasWeight ? (first.weight !== undefined ? first.weight : '') : 0,
-          reps: first.reps !== undefined ? first.reps : '',
-          sets: legacyArr.length > 0 ? legacyArr.length : 3
-        };
-      } else if (!meta.hasWeight && (day.workouts.exercises[exName].weight === '' || day.workouts.exercises[exName].weight === undefined)) {
-        day.workouts.exercises[exName].weight = 0;
-      }
-
-      const exData = day.workouts.exercises[exName];
+      const exData = normalizeExerciseEntry(day, exName, meta);
       const wVal = Number(exData.weight || 0);
       const rVal = Number(exData.reps || 0);
       const sVal = Number(exData.sets || 3);
-      const exVolume = (wVal > 0 && rVal > 0 && sVal > 0) ? (wVal * rVal * sVal) : 0;
-      totalTonnage += exVolume;
+      totalTonnage += (wVal > 0 && rVal > 0 && sVal > 0) ? (wVal * rVal * sVal) : 0;
 
-      const card = document.createElement('div');
-      card.className = 'bg-slate-900/80 border border-slate-800 rounded-xl p-3.5 space-y-2.5';
-
-      let topSetBadge = `<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-950 text-slate-500 border border-slate-800">
-             Baseline / New
-           </span>`;
-
-      if (topSetInfo) {
-        const lastSummary = topSetInfo.weight > 0
-          ? `${topSetInfo.weight}kg &times; ${topSetInfo.reps}${meta.repUnit} (${topSetInfo.sets} sets)`
-          : `${topSetInfo.reps}${meta.repUnit} &times; ${topSetInfo.sets} sets`;
-
-        topSetBadge = `<div class="flex items-center space-x-1.5">
-             <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-500/30 flex items-center space-x-1">
-               <i data-lucide="zap" class="w-3 h-3 text-cyan-400"></i>
-               <span>Last: <strong>${lastSummary}</strong></span>
-             </span>
-             <button type="button" class="fill-last-btn p-1 rounded bg-cyan-950/90 hover:bg-cyan-500 text-cyan-300 hover:text-slate-950 border border-cyan-500/40 transition active:scale-95" title="Fill inputs with last workout (does not submit)">
-               <i data-lucide="arrow-down-to-line" class="w-3 h-3"></i>
-             </button>
-           </div>`;
-      }
-
-      const inputsRowHtml = meta.hasWeight
-        ? `<!-- 3-Box Single-Line Input Row: Weight | Reps | Sets -->
-           <div class="grid grid-cols-3 gap-2 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
-             <div>
-               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Weight (kg)</label>
-               <input type="number" step="0.5" class="ex-weight-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
-                 placeholder="kg" value="${exData.weight !== '' ? exData.weight : ''}">
-             </div>
-             <div>
-               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">${meta.repLabel}</label>
-               <input type="number" step="1" class="ex-reps-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
-                 placeholder="${meta.repPlaceholder}" value="${exData.reps !== '' ? exData.reps : ''}">
-             </div>
-             <div>
-               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Total Sets</label>
-               <input type="number" step="1" min="1" class="ex-sets-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
-                 placeholder="3" value="${exData.sets !== '' ? exData.sets : 3}">
-             </div>
-           </div>`
-        : `<!-- 2-Box Bodyweight Input Row: Reps/Seconds | Sets -->
-           <div class="grid grid-cols-2 gap-2 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
-             <div>
-               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">${meta.repLabel}</label>
-               <input type="number" step="1" class="ex-reps-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
-                 placeholder="${meta.repPlaceholder}" value="${exData.reps !== '' ? exData.reps : ''}">
-             </div>
-             <div>
-               <label class="block text-[9px] font-mono text-slate-400 uppercase text-center mb-0.5">Total Sets</label>
-               <input type="number" step="1" min="1" class="ex-sets-input w-full bg-slate-900 border border-slate-700/80 focus:border-cyan-400 rounded px-2 py-1.5 text-xs font-mono text-cyan-300 text-center font-bold focus:outline-none transition"
-                 placeholder="3" value="${exData.sets !== '' ? exData.sets : 3}">
-             </div>
-           </div>`;
-
-      card.innerHTML = `
-        <div class="flex items-center justify-between">
-          <div class="flex items-center space-x-2">
-            <span class="w-1.5 h-3.5 bg-cyan-400 rounded-full"></span>
-            <h3 class="text-xs font-bold font-mono text-slate-100">${escapeHtml(exName)}</h3>
-          </div>
-          <div class="ex-vol-container text-[10px] font-mono text-slate-400">
-            ${formatExerciseVolumeText(exData, meta)}
-          </div>
+      const row = document.createElement('div');
+      row.className = 'planned-ex-row bg-slate-900/80 border border-slate-800 hover:border-cyan-500/40 rounded-xl px-3.5 py-3 flex items-center justify-between gap-2 cursor-pointer transition active:scale-[0.99]';
+      row.innerHTML = `
+        <div class="flex items-center space-x-2.5 min-w-0">
+          <span class="w-1.5 h-3.5 bg-cyan-400 rounded-full shrink-0"></span>
+          <h3 class="text-xs font-bold font-mono text-slate-100 truncate">${escapeHtml(exName)}</h3>
         </div>
-
-        <div class="flex items-center justify-between">
-          ${topSetBadge}
-        </div>
-
-        ${inputsRowHtml}
-
-        <!-- Finish Exercise Action Button -->
-        <button type="button" class="finish-movement-btn w-full mt-1 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 font-mono font-semibold text-xs uppercase flex items-center justify-center space-x-1.5 transition active:scale-95 shadow-glow-emerald" data-ex="${escapeHtml(exName)}">
-          <i data-lucide="check-check" class="w-3.5 h-3.5 text-emerald-400"></i>
-          <span>Finish Movement</span>
+        <button type="button" class="open-ex-log-btn p-1.5 rounded-lg bg-cyan-950/90 hover:bg-cyan-500 text-cyan-300 hover:text-slate-950 border border-cyan-500/40 transition shrink-0 shadow-glow-cyan-sm" title="Log ${escapeHtml(exName)}">
+          <i data-lucide="plus" class="w-4 h-4"></i>
         </button>
       `;
 
-      const weightInput = card.querySelector('.ex-weight-input');
-      const repsInput = card.querySelector('.ex-reps-input');
-      const setsInput = card.querySelector('.ex-sets-input');
-      const volContainer = card.querySelector('.ex-vol-container');
-      const fillLastBtn = card.querySelector('.fill-last-btn');
-
-      const updateCardMetric = () => {
-        if (volContainer) {
-          volContainer.innerHTML = formatExerciseVolumeText(exData, meta);
-        }
-      };
-
-      if (weightInput) {
-        weightInput.addEventListener('input', (e) => {
-          exData.weight = e.target.value;
-          updateCardMetric();
-          saveState();
-          updateTonnageBadge();
-        });
-      }
-
-      repsInput.addEventListener('input', (e) => {
-        exData.reps = e.target.value;
-        updateCardMetric();
-        saveState();
-        updateTonnageBadge();
+      row.addEventListener('click', () => {
+        openExerciseLogModal(exName);
       });
 
-      setsInput.addEventListener('input', (e) => {
-        exData.sets = Number(e.target.value || 3);
-        updateCardMetric();
-        saveState();
-        updateTonnageBadge();
-      });
-
-      if (fillLastBtn && topSetInfo) {
-        fillLastBtn.addEventListener('click', () => {
-          if (weightInput) {
-            weightInput.value = topSetInfo.weight;
-            exData.weight = topSetInfo.weight;
-          } else {
-            exData.weight = 0;
-          }
-          repsInput.value = topSetInfo.reps;
-          exData.reps = topSetInfo.reps;
-          setsInput.value = topSetInfo.sets;
-          exData.sets = topSetInfo.sets;
-
-          updateCardMetric();
-          saveState();
-          updateTonnageBadge();
-          showToast(`Prefilled: ${exName}`, 'arrow-down-to-line');
-        });
-      }
-
-      card.querySelector('.finish-movement-btn').addEventListener('click', () => {
-        finishExercise(exName);
-      });
-
-      if (plannedContainer) plannedContainer.appendChild(card);
+      if (plannedContainer) plannedContainer.appendChild(row);
     });
 
     // --- RENDER COMPLETED EXERCISES ---
@@ -1458,15 +1696,15 @@
         : (meta.isTimed ? `${r * s}s Hold` : `${r * s} Reps`);
 
       const card = document.createElement('div');
-      card.className = 'bg-gradient-to-r from-slate-900/90 via-slate-900 to-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 space-y-2';
+      card.className = 'bg-gradient-to-r from-slate-900/90 via-slate-900 to-emerald-950/20 border border-emerald-500/30 hover:border-emerald-400/50 rounded-xl p-3 space-y-2 cursor-pointer transition';
 
       card.innerHTML = `
-        <div class="flex items-center justify-between">
-          <div class="flex items-center space-x-2">
-            <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
-            <h4 class="text-xs font-bold font-mono text-emerald-300">${escapeHtml(exName)}</h4>
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center space-x-2 min-w-0">
+            <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+            <h4 class="text-xs font-bold font-mono text-emerald-300 truncate">${escapeHtml(exName)}</h4>
           </div>
-          <button type="button" class="reopen-movement-btn px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-cyan-300 border border-slate-700 flex items-center space-x-1 transition active:scale-95" data-ex="${escapeHtml(exName)}" title="Reopen this movement to edit">
+          <button type="button" class="reopen-movement-btn px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-cyan-300 border border-slate-700 flex items-center space-x-1 transition active:scale-95 shrink-0" data-ex="${escapeHtml(exName)}" title="Reopen this movement to Planned">
             <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
             <span>Reopen</span>
           </button>
@@ -1477,8 +1715,12 @@
         </div>
       `;
 
-      card.querySelector('.reopen-movement-btn').addEventListener('click', () => {
+      card.querySelector('.reopen-movement-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
         reopenExercise(exName);
+      });
+      card.addEventListener('click', () => {
+        openExerciseLogModal(exName);
       });
 
       if (completedContainer) completedContainer.appendChild(card);
@@ -3223,7 +3465,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       showToast(`Logged AI Meal (${slot}): ${name}`, 'sparkles');
     });
 
-    // 6. Tab 3: Split Selector Buttons
+    // 6. Tab 3: Split Selector Buttons & Exercise Log Sheet
     document.querySelectorAll('.split-select-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const split = btn.getAttribute('data-split');
@@ -3232,6 +3474,101 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
         saveState();
         renderTabGym();
       });
+    });
+
+    document.getElementById('closeExerciseLogBtn')?.addEventListener('click', closeExerciseLogModal);
+    document.getElementById('exerciseLogModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'exerciseLogModal') closeExerciseLogModal();
+    });
+
+    const syncModalMetric = () => {
+      if (!activeExerciseModalName) return;
+      const day = ensureDay(activeDate);
+      const meta = getExerciseMeta(activeExerciseModalName);
+      const exData = normalizeExerciseEntry(day, activeExerciseModalName, meta);
+      const volEl = document.getElementById('exerciseModalVolume');
+      if (volEl) volEl.innerHTML = formatExerciseVolumeText(exData, meta);
+      saveState();
+      updateTonnageBadge();
+    };
+
+    document.getElementById('exerciseModalWeight')?.addEventListener('input', (e) => {
+      if (!activeExerciseModalName) return;
+      const day = ensureDay(activeDate);
+      const meta = getExerciseMeta(activeExerciseModalName);
+      const exData = normalizeExerciseEntry(day, activeExerciseModalName, meta);
+      exData.weight = e.target.value;
+      syncModalMetric();
+    });
+
+    document.getElementById('exerciseModalReps')?.addEventListener('input', (e) => {
+      if (!activeExerciseModalName) return;
+      const day = ensureDay(activeDate);
+      const meta = getExerciseMeta(activeExerciseModalName);
+      const exData = normalizeExerciseEntry(day, activeExerciseModalName, meta);
+      exData.reps = e.target.value;
+      syncModalMetric();
+      if (meta.isTimed && exerciseTimer.mode === 'hold' && !exerciseTimer.running) {
+        const valSec = Number(e.target.value || 0);
+        if (valSec >= 5) {
+          configureExerciseTimer(valSec, 'hold', false);
+        }
+        renderExerciseTimerPresets(meta, exData);
+      }
+    });
+
+    document.getElementById('exerciseModalSets')?.addEventListener('input', (e) => {
+      if (!activeExerciseModalName) return;
+      const day = ensureDay(activeDate);
+      const meta = getExerciseMeta(activeExerciseModalName);
+      const exData = normalizeExerciseEntry(day, activeExerciseModalName, meta);
+      exData.sets = Number(e.target.value || 3);
+      syncModalMetric();
+    });
+
+    document.getElementById('exerciseModalFillLastBtn')?.addEventListener('click', () => {
+      if (!activeExerciseModalName || !activeExerciseModalTopSet) return;
+      const day = ensureDay(activeDate);
+      const meta = getExerciseMeta(activeExerciseModalName);
+      const exData = normalizeExerciseEntry(day, activeExerciseModalName, meta);
+      const topSet = activeExerciseModalTopSet;
+
+      const weightInput = document.getElementById('exerciseModalWeight');
+      const repsInput = document.getElementById('exerciseModalReps');
+      const setsInput = document.getElementById('exerciseModalSets');
+
+      if (meta.hasWeight) {
+        if (weightInput) weightInput.value = topSet.weight;
+        exData.weight = topSet.weight;
+      } else {
+        exData.weight = 0;
+      }
+      if (repsInput) repsInput.value = topSet.reps;
+      exData.reps = topSet.reps;
+      if (setsInput) setsInput.value = topSet.sets;
+      exData.sets = topSet.sets;
+
+      syncModalMetric();
+      if (meta.isTimed && !exerciseTimer.running && Number(topSet.reps || 0) >= 5) {
+        configureExerciseTimer(Number(topSet.reps), 'hold', false);
+        renderExerciseTimerPresets(meta, exData);
+      }
+      showToast(`Prefilled: ${activeExerciseModalName}`, 'arrow-down-to-line');
+    });
+
+    document.getElementById('exerciseTimerToggleBtn')?.addEventListener('click', toggleExerciseTimer);
+    document.getElementById('exerciseTimerResetBtn')?.addEventListener('click', () => {
+      configureExerciseTimer(exerciseTimer.totalSec, exerciseTimer.mode, false);
+    });
+
+    document.getElementById('exerciseModalFinishBtn')?.addEventListener('click', () => {
+      if (!activeExerciseModalName) return;
+      const nameToFinish = activeExerciseModalName;
+      stopExerciseTimer();
+      activeExerciseModalName = null;
+      activeExerciseModalTopSet = null;
+      document.getElementById('exerciseLogModal')?.classList.add('hidden');
+      finishExercise(nameToFinish);
     });
 
     // 7. Tab 4: Copy 7-Day Telemetry Prompt
@@ -3469,7 +3806,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     });
     setInterval(() => processPendingAiQueue(false), 45000);
 
-    console.log('[TAHITI] Project TAHITI v2.8 Initialized.');
+    console.log('[TAHITI] Project TAHITI v2.9 Initialized.');
   });
 
 })();
