@@ -1,4 +1,4 @@
-const CACHE_NAME = "tahiti-telemetry-v2.9";
+const CACHE_NAME = "tahiti-telemetry-v3.1";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",

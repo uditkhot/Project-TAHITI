@@ -218,6 +218,12 @@
     endAt: 0,
     intervalId: null
   };
+  let vacuumTimer = {
+    running: false,
+    remainingMs: 20000,
+    endAt: 0,
+    intervalId: null
+  };
   let aiImageBase64 = null;
   let aiImageMime = null;
   let activeQueuedMealId = null;
@@ -708,31 +714,80 @@
     if (elGymTonnage) elGymTonnage.textContent = `${totalTonnage.toLocaleString()} kg`;
     if (elGymPct) elGymPct.textContent = `${progressPct}%`;
     if (elGymBar) elGymBar.style.width = `${progressPct}%`;
-
-    // --- HUD 3: Biometric Baseline ---
-    const bio = currentDay.biometrics || {};
-    const habits = currentDay.habits || {};
-
-    const elBioWeight = document.getElementById('hudBioWeightDisplay');
-    const elBioWaist = document.getElementById('hudBioWaistDisplay');
-    const elBioSteps = document.getElementById('hudBioStepsDisplay');
-    const elBioHabit = document.getElementById('hudBioHabitBadge');
-
-    if (elBioWeight) elBioWeight.textContent = bio.weight ? `${bio.weight} kg` : '-';
-    if (elBioWaist) elBioWaist.textContent = bio.waistBraced ? `${bio.waistBraced} in` : '-';
-    if (elBioSteps) elBioSteps.textContent = steps.toLocaleString();
-    if (elBioHabit) {
-      if (habits.vacuums) {
-        elBioHabit.textContent = 'Vacuums: Done';
-        elBioHabit.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950/90 text-emerald-300 border border-emerald-500/30';
-      } else {
-        elBioHabit.textContent = 'Vacuums: Pending';
-        elBioHabit.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700';
-      }
-    }
   }
 
-  // 3. Tab 1: Biometrics & Core Habits
+  function stopVacuumTimer() {
+    if (vacuumTimer.intervalId) {
+      clearInterval(vacuumTimer.intervalId);
+      vacuumTimer.intervalId = null;
+    }
+    vacuumTimer.running = false;
+    vacuumTimer.remainingMs = 20000;
+    renderVacuumTimerBtn();
+  }
+
+  function renderVacuumTimerBtn() {
+    const btn = document.getElementById('vacuumTimerBtn');
+    if (!btn) return;
+    if (vacuumTimer.running) {
+      const secs = Math.max(0, Math.ceil(vacuumTimer.remainingMs / 1000));
+      btn.className = 'px-2.5 py-1 rounded-full bg-amber-950 hover:bg-amber-900 border border-amber-500/40 text-[10px] font-bold text-amber-300 flex items-center space-x-1 transition active:scale-95 tabular-nums';
+      btn.innerHTML = `<i data-lucide="pause" class="w-3 h-3"></i><span>${secs}s</span>`;
+    } else {
+      btn.className = 'px-2.5 py-1 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-cyan-300 flex items-center space-x-1 transition active:scale-95 tabular-nums';
+      btn.innerHTML = `<i data-lucide="timer" class="w-3 h-3"></i><span>20s</span>`;
+    }
+    if (window.lucide) lucide.createIcons();
+  }
+
+  function toggleVacuumTimer() {
+    if (vacuumTimer.running) {
+      stopVacuumTimer();
+      return;
+    }
+
+    vacuumTimer.running = true;
+    vacuumTimer.remainingMs = 20000;
+    vacuumTimer.endAt = Date.now() + 20000;
+    renderVacuumTimerBtn();
+
+    vacuumTimer.intervalId = setInterval(() => {
+      const rem = vacuumTimer.endAt - Date.now();
+      if (rem <= 0) {
+        stopVacuumTimer();
+        playTimerChime();
+        const day = ensureDay(activeDate);
+        const curRounds = getVacuumRounds(day.habits);
+        const nextRounds = Math.min(4, curRounds + 1);
+        day.habits.vacuumRounds = nextRounds;
+        if (nextRounds >= 4) {
+          day.habits.vacuums = true;
+        }
+        saveState();
+        updateHabitsScoreUI(day.habits);
+        showToast(
+          nextRounds >= 4 ? 'Stomach Vacuums Complete (4/4)!' : `Vacuum Round ${nextRounds}/4 Done`,
+          nextRounds >= 4 ? 'check-circle' : 'timer'
+        );
+      } else {
+        vacuumTimer.remainingMs = rem;
+        const btnSpan = document.querySelector('#vacuumTimerBtn span');
+        if (btnSpan) {
+          btnSpan.textContent = `${Math.max(1, Math.ceil(rem / 1000))}s`;
+        }
+      }
+    }, 150);
+  }
+
+  function getVacuumRounds(habits) {
+    if (!habits) return 0;
+    if (typeof habits.vacuumRounds === 'number') {
+      return Math.max(0, Math.min(4, habits.vacuumRounds));
+    }
+    return habits.vacuums ? 4 : 0;
+  }
+
+  // 3. Tab 1: Habits & Morning Biometrics
   function renderTabBiometrics() {
     const day = ensureDay(activeDate);
     const bio = day.biometrics || {};
@@ -752,7 +807,7 @@
     if (elWaistR) elWaistR.value = bio.waistRelaxed !== null ? bio.waistRelaxed : '';
     if (elSteps) elSteps.value = bio.steps || '';
 
-    // Step Telemetry Card display
+    // Steps Card display
     const steps = Number(bio.steps || 0);
     const stepsPct = Math.min(100, Math.round((steps / targetSteps) * 100));
     const rem = targetSteps - steps;
@@ -767,10 +822,10 @@
     if (elBar) elBar.style.width = `${stepsPct}%`;
     if (elRem) {
       if (rem <= 0) {
-        elRem.textContent = `Goal Met! (+${Math.abs(rem).toLocaleString()})`;
+        elRem.textContent = `Goal met! (+${Math.abs(rem).toLocaleString()})`;
         elRem.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-500/40 shadow-glow-emerald';
       } else {
-        elRem.textContent = `${rem.toLocaleString()} steps to goal`;
+        elRem.textContent = `${rem.toLocaleString()} left`;
         elRem.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-fuchsia-300';
       }
     }
@@ -778,10 +833,7 @@
     // Weight trend
     updateWeightTrendDisplay(bio.weight);
 
-    // Habit toggle (Vacuums)
-    const vacCheck = document.getElementById('habitVacuums');
-    if (vacCheck) vacCheck.checked = !!habits.vacuums;
-
+    // Habit toggle & round pill (Vacuums)
     updateHabitsScoreUI(habits);
   }
 
@@ -790,7 +842,8 @@
     if (!trendEl) return;
 
     if (!currentWeight) {
-      trendEl.textContent = 'Ref: Baseline (65.0 kg)';
+      trendEl.textContent = 'No previous entry';
+      trendEl.className = 'text-[10px] font-mono text-slate-500 mt-1';
       return;
     }
 
@@ -815,20 +868,35 @@
       trendEl.textContent = `Prev (${prevDate.slice(5)}): ${prevWeight}kg (${sign} kg)`;
       trendEl.className = diff <= 0 ? 'text-[10px] font-mono text-emerald-400 mt-1' : 'text-[10px] font-mono text-amber-400 mt-1';
     } else {
-      trendEl.textContent = 'Ref: Target baseline 65.0 kg';
+      trendEl.textContent = 'No previous entry';
       trendEl.className = 'text-[10px] font-mono text-slate-500 mt-1';
     }
   }
 
   function updateHabitsScoreUI(habits) {
+    const vacCheck = document.getElementById('habitVacuums');
+    const roundsPill = document.getElementById('vacuumRoundsPill');
     const scoreBadge = document.getElementById('habitsScoreBadge');
-    if (!scoreBadge) return;
 
-    if (habits.vacuums) {
-      scoreBadge.textContent = '1/1 Locked (Done)';
+    const rounds = getVacuumRounds(habits);
+    const isDone = Boolean(habits?.vacuums);
+
+    if (vacCheck) vacCheck.checked = isDone;
+    if (roundsPill) {
+      roundsPill.textContent = `${rounds}/4`;
+      roundsPill.className = (rounds >= 4 || isDone)
+        ? 'px-2.5 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/60 text-[10px] font-bold text-emerald-300 transition active:scale-95 tabular-nums shadow-glow-emerald'
+        : rounds > 0
+          ? 'px-2.5 py-1 rounded-full bg-cyan-950/90 hover:bg-cyan-900 border border-cyan-500/40 text-[10px] font-bold text-cyan-300 transition active:scale-95 tabular-nums'
+          : 'px-2.5 py-1 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-bold text-slate-300 transition active:scale-95 tabular-nums';
+    }
+
+    if (!scoreBadge) return;
+    if (isDone) {
+      scoreBadge.textContent = '1 / 1 Done';
       scoreBadge.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950/90 text-emerald-300 border border-emerald-400 shadow-glow-emerald';
     } else {
-      scoreBadge.textContent = 'Pending';
+      scoreBadge.textContent = '0 / 1';
       scoreBadge.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-950 text-slate-400 border border-slate-800';
     }
   }
@@ -972,10 +1040,10 @@
         <div class="p-3.5 rounded-lg border border-dashed border-slate-800 bg-slate-950/40 text-center space-y-1 font-mono">
           <div class="flex items-center justify-center space-x-1.5 text-slate-400 text-xs">
             <i data-lucide="sparkles" class="w-3.5 h-3.5 text-cyan-400"></i>
-            <span class="font-bold text-slate-300">No Frequently Logged Meals Yet</span>
+            <span class="font-bold text-slate-300">No Frequent Meals Yet</span>
           </div>
           <p class="text-[10px] text-slate-500 leading-relaxed max-w-sm mx-auto">
-            Log your meals via the Quick Macro Logger or Photo AI above. Your most frequent meals will appear here automatically for 1-tap re-logging!
+            Log meals with the form above or Photo AI. Your most repeated meals will show up here for 1-tap logging.
           </p>
         </div>
       `;
@@ -1021,6 +1089,25 @@
     if (window.lucide) lucide.createIcons();
   }
 
+  function openLogMealModal(slotName = null, focusInput = false) {
+    if (slotName) {
+      setActiveMealSlot(slotName);
+    } else {
+      renderQuickMealSlotSelector();
+    }
+    renderNutritionDateControls();
+    renderPresetsList();
+    document.getElementById('logMealModal')?.classList.remove('hidden');
+    if (window.lucide) lucide.createIcons();
+    if (focusInput) {
+      setTimeout(() => document.getElementById('quickMacroName')?.focus(), 80);
+    }
+  }
+
+  function closeLogMealModal() {
+    document.getElementById('logMealModal')?.classList.add('hidden');
+  }
+
   function logFrequentMeal(meal) {
     const day = ensureDay(activeDate);
     const slot = selectedMealSlot || getDefaultMealSlot();
@@ -1038,6 +1125,7 @@
 
     day.meals.push(newMeal);
     saveState();
+    closeLogMealModal();
     renderTopHUD();
     renderLoggedMealsFeed();
     renderPresetsList();
@@ -1050,7 +1138,7 @@
 
   function getMealSourceBadgeHtml(source) {
     if (source === 'ai') {
-      return '<span class="text-[9px] font-mono px-1 rounded bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-500/30">AI VISION</span>';
+      return '<span class="text-[9px] font-mono px-1 rounded bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-500/30">AI</span>';
     }
     if (source === 'frequent') {
       return '<span class="text-[9px] font-mono px-1 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/30">FREQUENT</span>';
@@ -1058,7 +1146,7 @@
     if (source === 'preset') {
       return '<span class="text-[9px] font-mono px-1 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/30">PRESET</span>';
     }
-    return '<span class="text-[9px] font-mono px-1 rounded bg-slate-800 text-slate-300">CUSTOM</span>';
+    return '';
   }
 
   function renderLoggedMealsFeed() {
@@ -1072,12 +1160,12 @@
 
     if (!day.meals || day.meals.length === 0) {
       if (placeholder) placeholder.classList.remove('hidden');
-      if (countBadge) countBadge.textContent = '0 items';
+      if (countBadge) countBadge.textContent = '0 meals';
       return;
     }
 
     if (placeholder) placeholder.classList.add('hidden');
-    if (countBadge) countBadge.textContent = `${day.meals.length} item${day.meals.length > 1 ? 's' : ''}`;
+    if (countBadge) countBadge.textContent = `${day.meals.length} meal${day.meals.length > 1 ? 's' : ''}`;
 
     const grouped = new Map();
     MEAL_SLOTS.forEach((slotObj) => grouped.set(slotObj.id, []));
@@ -1132,12 +1220,7 @@
       `;
 
       groupEl.querySelector('.slot-quick-add-btn')?.addEventListener('click', () => {
-        setActiveMealSlot(groupMeta.id);
-        const nameInput = document.getElementById('quickMacroName');
-        if (nameInput) {
-          nameInput.focus();
-          nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
+        openLogMealModal(groupMeta.id, true);
       });
 
       const itemsContainer = groupEl.querySelector('.slot-meals-container');
@@ -2471,7 +2554,7 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
       card.querySelector('.pq-discard-btn')?.addEventListener('click', async () => {
         await deleteQueuedMeal(item.id);
         renderPendingAiQueue();
-        showToast('Removed from Pending AI Queue', 'trash');
+        showToast('Removed from Pending Meals', 'trash');
       });
 
       listEl.appendChild(card);
@@ -2630,7 +2713,7 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
     const resultCard = document.getElementById('aiResultCard');
     const runBtn = document.getElementById('runAiAnalysisBtn');
 
-    if (subtextEl) subtextEl.textContent = 'Parsing macros, portion density & ingredients';
+    if (subtextEl) subtextEl.textContent = 'Estimating calories & macros...';
     loadingIndicator.classList.remove('hidden');
     resultCard.classList.add('hidden');
     runBtn.disabled = true;
@@ -2662,7 +2745,7 @@ Estimate realistic portion sizes and account for standard cooking oils. All macr
       }
 
       populateAiResultCard(parsed, queuedItem);
-      showToast(`JARVIS Analysis Complete (${modelUsed})`, 'sparkles');
+      showToast(`Analysis Complete (${modelUsed})`, 'sparkles');
 
     } catch (err) {
       console.error('[TAHITI] AI Analysis failed:', err);
@@ -3072,15 +3155,13 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     const topHudSection = document.getElementById('topHudSection');
     const hudNutritionView = document.getElementById('hudNutritionView');
     const hudTrainingView = document.getElementById('hudTrainingView');
-    const hudBiometricsView = document.getElementById('hudBiometricsView');
 
-    if (targetId === 'tabSettings') {
+    if (targetId === 'tabSettings' || targetId === 'tabBiometrics') {
       if (topHudSection) topHudSection.classList.add('hidden');
     } else {
       if (topHudSection) topHudSection.classList.remove('hidden');
       if (hudNutritionView) hudNutritionView.classList.toggle('hidden', targetId !== 'tabNutrition');
       if (hudTrainingView) hudTrainingView.classList.toggle('hidden', targetId !== 'tabGym');
-      if (hudBiometricsView) hudBiometricsView.classList.toggle('hidden', targetId !== 'tabBiometrics');
     }
 
     // Re-render components of that tab
@@ -3276,18 +3357,57 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       });
     });
 
-    // Habit Toggle (Stomach Vacuums)
+    // Habit Toggle, 20s Hold Timer & Round Pill (Stomach Vacuums)
     const vacCheck = document.getElementById('habitVacuums');
     if (vacCheck) {
       vacCheck.addEventListener('change', (e) => {
         const day = ensureDay(activeDate);
         day.habits.vacuums = e.target.checked;
+        day.habits.vacuumRounds = e.target.checked ? 4 : 0;
+        if (!e.target.checked && vacuumTimer.running) stopVacuumTimer();
         saveState();
         updateHabitsScoreUI(day.habits);
       });
     }
 
-    // 5. Tab 2: Nutrition Quick Logger, Meal Slots, Frequent Meals & AI Modal
+    document.getElementById('vacuumTimerBtn')?.addEventListener('click', toggleVacuumTimer);
+
+    document.getElementById('vacuumRoundsPill')?.addEventListener('click', () => {
+      const day = ensureDay(activeDate);
+      const curRounds = getVacuumRounds(day.habits);
+      const nextRounds = (curRounds + 1) % 5; // 0 -> 1 -> 2 -> 3 -> 4 -> 0
+      day.habits.vacuumRounds = nextRounds;
+      day.habits.vacuums = nextRounds === 4;
+      saveState();
+      updateHabitsScoreUI(day.habits);
+      if (nextRounds === 4) {
+        showToast('Stomach Vacuums Complete (4/4)!', 'check-circle');
+      }
+    });
+
+    // 5. Tab 2: Nutrition Log Meal Modal, Meal Slots, Frequent Meals & AI Modal
+    document.getElementById('openLogMealModalBtn')?.addEventListener('click', () => {
+      openLogMealModal(null, false);
+    });
+    document.getElementById('closeLogMealBtn')?.addEventListener('click', closeLogMealModal);
+    document.getElementById('logMealModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'logMealModal') closeLogMealModal();
+    });
+
+    const openPhotoAiModal = () => {
+      resetAiModalInputs();
+      const aiSlotSelect = document.getElementById('aiModalMealSlot');
+      if (aiSlotSelect) {
+        aiSlotSelect.value = selectedMealSlot || getDefaultMealSlot();
+      }
+      document.getElementById('aiVisionModal').classList.remove('hidden');
+    };
+
+    document.getElementById('openAiFromLogModalBtn')?.addEventListener('click', () => {
+      closeLogMealModal();
+      openPhotoAiModal();
+    });
+
     document.getElementById('nutritionDateTodayBtn')?.addEventListener('click', () => {
       activeDate = getTodayDateString();
       refreshAllUI();
@@ -3313,14 +3433,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       renderPresetsList();
     });
 
-    document.getElementById('openAiModalBtn')?.addEventListener('click', () => {
-      resetAiModalInputs();
-      const aiSlotSelect = document.getElementById('aiModalMealSlot');
-      if (aiSlotSelect) {
-        aiSlotSelect.value = selectedMealSlot || getDefaultMealSlot();
-      }
-      document.getElementById('aiVisionModal').classList.remove('hidden');
-    });
+    document.getElementById('openAiModalBtn')?.addEventListener('click', openPhotoAiModal);
     document.getElementById('closeAiModalBtn')?.addEventListener('click', () => {
       document.getElementById('aiVisionModal').classList.add('hidden');
       resetAiModalInputs();
@@ -3372,8 +3485,14 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       renderLoggedMealsFeed();
       renderPresetsList();
 
-      // Reset form
+      // Reset form & close sheet
       document.getElementById('quickMacroForm').reset();
+      const aiStatusEl = document.getElementById('quickAiEstimateStatus');
+      if (aiStatusEl) {
+        aiStatusEl.textContent = '';
+        aiStatusEl.classList.add('hidden');
+      }
+      closeLogMealModal();
       showToast(`Logged to ${slot}: ${name} (+${protein}g P)`, 'check-circle');
     });
 
@@ -3806,7 +3925,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     });
     setInterval(() => processPendingAiQueue(false), 45000);
 
-    console.log('[TAHITI] Project TAHITI v2.9 Initialized.');
+    console.log('[TAHITI] Project TAHITI v3.1 Initialized.');
   });
 
 })();
