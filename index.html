@@ -980,6 +980,13 @@
             </div>
           </div>
 
+          <!-- 1-Tap Set Check Pills (Manual Progress Tracking) -->
+          <div class="bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
+            <span class="text-[10px] text-slate-400 uppercase tracking-wider shrink-0">Sets Done</span>
+            <div id="exerciseModalSetPills" class="flex items-center gap-1.5 flex-wrap justify-end flex-1"></div>
+            <span id="exerciseModalSetCount" class="text-[10px] font-bold text-slate-400 tabular-nums shrink-0">0/3</span>
+          </div>
+
           <!-- Built-in Hold / Rest Countdown Timer -->
           <div id="exerciseModalTimerPanel" class="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 space-y-2">
             <div class="flex items-center justify-between gap-2">
@@ -1275,7 +1282,7 @@
   </div> <!-- End #app -->
 
   <!-- Application Logic -->
-  <script src="app.js?v=3.1"></script>
+  <script src="app.js?v=3.2"></script>
 
   <!-- Service Worker Registration -->
   <script>

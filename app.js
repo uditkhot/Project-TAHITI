@@ -1406,6 +1406,68 @@
     return day.workouts.exercises[exName];
   }
 
+  function getSetCountClamped(exData) {
+    const raw = Math.round(Number(exData?.sets || 3));
+    return Math.max(1, Math.min(12, isNaN(raw) ? 3 : raw));
+  }
+
+  function getCompletedSetList(exData, setsCount) {
+    if (!exData) return [];
+    const maxSets = setsCount || getSetCountClamped(exData);
+    if (Array.isArray(exData.completedSets)) {
+      return Array.from(new Set(
+        exData.completedSets
+          .map((n) => Math.round(Number(n)))
+          .filter((n) => n >= 1 && n <= maxSets)
+      )).sort((a, b) => a - b);
+    }
+    if (typeof exData.completedSets === 'number' && exData.completedSets > 0) {
+      const count = Math.min(maxSets, Math.round(exData.completedSets));
+      return Array.from({ length: count }, (_, i) => i + 1);
+    }
+    return [];
+  }
+
+  function renderExerciseSetPills(exData) {
+    const pillsEl = document.getElementById('exerciseModalSetPills');
+    const countEl = document.getElementById('exerciseModalSetCount');
+    if (!pillsEl) return;
+
+    const setsCount = getSetCountClamped(exData);
+    const completed = new Set(getCompletedSetList(exData, setsCount));
+    pillsEl.innerHTML = '';
+
+    for (let i = 1; i <= setsCount; i++) {
+      const isDone = completed.has(i);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = isDone
+        ? 'ex-set-pill px-2.5 py-1 rounded-full border border-emerald-400 bg-emerald-950/90 text-emerald-300 text-[10px] font-bold transition active:scale-95 tabular-nums shadow-glow-emerald'
+        : 'ex-set-pill px-2.5 py-1 rounded-full border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 text-[10px] font-semibold transition active:scale-95 tabular-nums';
+      btn.textContent = isDone ? `S${i} ✓` : `S${i}`;
+      btn.title = isDone ? `Uncheck Set ${i}` : `Mark Set ${i} done`;
+      btn.addEventListener('click', () => {
+        const nextSet = new Set(getCompletedSetList(exData, setsCount));
+        if (nextSet.has(i)) nextSet.delete(i);
+        else nextSet.add(i);
+        exData.completedSets = Array.from(nextSet).sort((a, b) => a - b);
+        saveState();
+        renderExerciseSetPills(exData);
+      });
+      pillsEl.appendChild(btn);
+    }
+
+    if (countEl) {
+      const doneCount = completed.size;
+      countEl.textContent = `${doneCount}/${setsCount}`;
+      countEl.className = doneCount >= setsCount
+        ? 'text-[10px] font-bold text-emerald-400 tabular-nums shrink-0'
+        : doneCount > 0
+          ? 'text-[10px] font-bold text-cyan-300 tabular-nums shrink-0'
+          : 'text-[10px] font-bold text-slate-400 tabular-nums shrink-0';
+    }
+  }
+
   function getExerciseVideoUrl(exName) {
     const guide = EXERCISE_GUIDES[exName];
     if (guide?.videoUrl) return guide.videoUrl;
@@ -1663,6 +1725,7 @@
     }
     if (setsInput) setsInput.value = exData.sets !== '' ? exData.sets : 3;
     if (volEl) volEl.innerHTML = formatExerciseVolumeText(exData, meta);
+    renderExerciseSetPills(exData);
 
     const isDone = (day.workouts.finishedExercises || []).includes(exName);
     if (finishBtn) {
@@ -1731,10 +1794,16 @@
 
       const row = document.createElement('div');
       row.className = 'planned-ex-row bg-slate-900/80 border border-slate-800 hover:border-cyan-500/40 rounded-xl px-3.5 py-3 flex items-center justify-between gap-2 cursor-pointer transition active:scale-[0.99]';
+      const setsCount = getSetCountClamped(exData);
+      const doneCount = getCompletedSetList(exData, setsCount).length;
+      const partialChipHtml = (doneCount > 0 && doneCount < setsCount)
+        ? `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-slate-800/90 text-slate-300 border border-slate-700 tabular-nums shrink-0">${doneCount}/${setsCount}</span>`
+        : '';
       row.innerHTML = `
         <div class="flex items-center space-x-2.5 min-w-0">
           <span class="w-1.5 h-3.5 bg-cyan-400 rounded-full shrink-0"></span>
           <h3 class="text-xs font-bold font-mono text-slate-100 truncate">${escapeHtml(exName)}</h3>
+          ${partialChipHtml}
         </div>
         <button type="button" class="open-ex-log-btn p-1.5 rounded-lg bg-cyan-950/90 hover:bg-cyan-500 text-cyan-300 hover:text-slate-950 border border-cyan-500/40 transition shrink-0 shadow-glow-cyan-sm" title="Log ${escapeHtml(exName)}">
           <i data-lucide="plus" class="w-4 h-4"></i>
@@ -1843,6 +1912,10 @@
     if (!day.workouts.finishedExercises.includes(exName)) {
       day.workouts.finishedExercises.push(exName);
     }
+    const meta = getExerciseMeta(exName);
+    const exData = normalizeExerciseEntry(day, exName, meta);
+    const setsCount = getSetCountClamped(exData);
+    exData.completedSets = Array.from({ length: setsCount }, (_, i) => i + 1);
 
     saveState();
     renderTabGym();
@@ -3642,7 +3715,9 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       const meta = getExerciseMeta(activeExerciseModalName);
       const exData = normalizeExerciseEntry(day, activeExerciseModalName, meta);
       exData.sets = Number(e.target.value || 3);
+      exData.completedSets = getCompletedSetList(exData, getSetCountClamped(exData));
       syncModalMetric();
+      renderExerciseSetPills(exData);
     });
 
     document.getElementById('exerciseModalFillLastBtn')?.addEventListener('click', () => {
@@ -3666,8 +3741,10 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
       exData.reps = topSet.reps;
       if (setsInput) setsInput.value = topSet.sets;
       exData.sets = topSet.sets;
+      exData.completedSets = getCompletedSetList(exData, getSetCountClamped(exData));
 
       syncModalMetric();
+      renderExerciseSetPills(exData);
       if (meta.isTimed && !exerciseTimer.running && Number(topSet.reps || 0) >= 5) {
         configureExerciseTimer(Number(topSet.reps), 'hold', false);
         renderExerciseTimerPresets(meta, exData);
@@ -3925,7 +4002,7 @@ Return ONLY a strict JSON object (no markdown, no backticks, no comments) matchi
     });
     setInterval(() => processPendingAiQueue(false), 45000);
 
-    console.log('[TAHITI] Project TAHITI v3.1 Initialized.');
+    console.log('[TAHITI] Project TAHITI v3.2 Initialized.');
   });
 
 })();
